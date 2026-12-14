@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
@@ -63,20 +62,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.model.AccentPreset
+import com.example.core.model.AetherThemeId
 import com.example.core.model.AvailableWidgetInfo
 import com.example.core.model.BuiltInWallpaper
 import com.example.core.model.IconShapeOption
 import com.example.core.model.LauncherSettings
-import com.example.core.model.ThemeMode
+import com.example.core.model.NetrokonaLocation
+import com.example.core.model.WidgetThemeStyle
 import com.example.ui.theme.LocalAetherTokens
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
+import com.example.ui.theme.themeSpecFor
 import com.example.ui.theme.toColors
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CustomizationSheet(
     settings: LauncherSettings,
+    initialTab: Int = 0,
     availableWidgets: List<AvailableWidgetInfo>,
     onLoadWidgets: () -> Unit,
     onAddAndroidWidget: (AvailableWidgetInfo) -> Unit,
@@ -87,7 +91,7 @@ fun CustomizationSheet(
 ) {
     val tokens = LocalAetherTokens.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Overview, 1=Widgets, 2=Wallpaper, 3=Grid, 4=Style
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0=Quick, 1=Widgets, 2=Wallpaper, 3=Grid, 4=Style
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -167,14 +171,14 @@ fun CustomizationSheet(
                         QuickCustomizeCard(
                             icon = Icons.Rounded.Widgets,
                             title = "Widgets",
-                            subtitle = "Android & AETHER",
+                            subtitle = "Android & 10 Styles",
                             modifier = Modifier.weight(1f),
                             onClick = { selectedTab = 1 }
                         )
                         QuickCustomizeCard(
                             icon = Icons.Rounded.Wallpaper,
                             title = "Wallpaper",
-                            subtitle = "Crop, blur & photos",
+                            subtitle = "Home crop, blur & photos",
                             modifier = Modifier.weight(1f),
                             onClick = { selectedTab = 2 }
                         )
@@ -193,8 +197,8 @@ fun CustomizationSheet(
                         )
                         QuickCustomizeCard(
                             icon = Icons.Rounded.Palette,
-                            title = "Appearance",
-                            subtitle = "${settings.iconShape.label} icons",
+                            title = "Themes & Icons",
+                            subtitle = settings.selectedTheme.title,
                             modifier = Modifier.weight(1f),
                             onClick = { selectedTab = 4 }
                         )
@@ -245,7 +249,7 @@ fun CustomizationSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Clock Widget")
+                                    Text("Clock & Date Widget")
                                     Switch(
                                         checked = settings.clockEnabled,
                                         onCheckedChange = { v -> onUpdateSettings { it.copy(clockEnabled = v) } }
@@ -256,11 +260,21 @@ fun CustomizationSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Weather Widget")
+                                    Text("Weather (${NetrokonaLocation.SHORT_NAME})")
                                     Switch(
                                         checked = settings.weatherEnabled,
                                         onCheckedChange = { v -> onUpdateSettings { it.copy(weatherEnabled = v) } }
                                     )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(WidgetThemeStyle.entries) { style ->
+                                        FilterChip(
+                                            selected = settings.widgetThemeStyle == style,
+                                            onClick = { onUpdateSettings { it.copy(widgetThemeStyle = style) } },
+                                            label = { Text(style.label, fontSize = 12.sp) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -271,11 +285,11 @@ fun CustomizationSheet(
                             fontSize = 14.sp
                         )
                         LazyColumn(
-                            modifier = Modifier.height(280.dp),
+                            modifier = Modifier.height(250.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 8.dp)
                         ) {
-                            items(availableWidgets, key = { "${it.providerInfo.provider.flattenToString()}" }) { widget ->
+                            items(availableWidgets, key = { it.providerInfo.provider.flattenToString() }) { widget ->
                                 Surface(
                                     color = tokens.cardSurface,
                                     shape = RoundedCornerShape(14.dp),
@@ -358,11 +372,11 @@ fun CustomizationSheet(
                         ) {
                             Icon(Icons.Rounded.PhotoLibrary, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Choose Photo from Gallery")
+                            Text("Choose Home Photo from Gallery")
                         }
 
                         if (settings.wallpaperSource == BuiltInWallpaper.CUSTOM_PHOTO) {
-                            Text("Crop Zoom (${String.format("%.1f", settings.wallpaperCropScale)}×)", fontSize = 13.sp)
+                            Text("Crop Zoom (${String.format(Locale.US, "%.1f", settings.wallpaperCropScale)}×)", fontSize = 13.sp)
                             Slider(
                                 value = settings.wallpaperCropScale,
                                 onValueChange = { v -> onUpdateSettings { it.copy(wallpaperCropScale = v) } },
@@ -431,13 +445,23 @@ fun CustomizationSheet(
 
                 4 -> {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Theme", fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ThemeMode.entries.forEach { mode ->
+                        Text("Launcher Theme", fontWeight = FontWeight.SemiBold)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(AetherThemeId.entries) { theme ->
+                                val spec = themeSpecFor(theme)
+                                val selected = settings.selectedTheme == theme
                                 FilterChip(
-                                    selected = settings.themeMode == mode,
-                                    onClick = { onUpdateSettings { it.copy(themeMode = mode) } },
-                                    label = { Text(mode.label) }
+                                    selected = selected,
+                                    onClick = { onUpdateSettings { it.copy(selectedTheme = theme) } },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(spec.primaryAccent)
+                                        )
+                                    },
+                                    label = { Text(theme.title) }
                                 )
                             }
                         }
@@ -446,7 +470,7 @@ fun CustomizationSheet(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(AccentPreset.entries) { preset ->
                                 val (c1, _) = preset.toColors()
-                                val selected = settings.accentPreset == preset
+                                val selected = !settings.useCustomAccent && settings.accentPreset == preset
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
@@ -457,7 +481,11 @@ fun CustomizationSheet(
                                             color = if (selected) Color.White else Color.Transparent,
                                             shape = CircleShape
                                         )
-                                        .clickable { onUpdateSettings { it.copy(accentPreset = preset) } }
+                                        .clickable {
+                                            onUpdateSettings {
+                                                it.copy(useCustomAccent = false, accentPreset = preset)
+                                            }
+                                        }
                                 )
                             }
                         }

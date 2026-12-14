@@ -1,22 +1,21 @@
 package com.example.weather
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
-import android.content.pm.PackageManager
-import android.location.Geocoder
-import android.location.Location
-import android.location.LocationManager
-import androidx.core.content.ContextCompat
-import com.example.core.model.CitySearchResult
 import com.example.core.model.ForecastDay
+import com.example.core.model.NetrokonaLocation
 import com.example.core.model.WeatherState
+import com.example.data.local.PreferencesRepository
+import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -26,11 +25,32 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-class WeatherRepository(private val context: Context) {
+@JsonClass(generateAdapter = true)
+data class CachedNetrokonaWeather(
+    val temperatureC: Double,
+    val todayHighC: Double? = null,
+    val todayLowC: Double? = null,
+    val weatherCode: Int,
+    val humidityPercent: Int? = null,
+    val windKmh: Double? = null,
+    val updatedAtMillis: Long,
+    val forecastDates: List<String> = emptyList(),
+    val forecastCodes: List<Int> = emptyList(),
+    val forecastMaxC: List<Double> = emptyList(),
+    val forecastMinC: List<Double> = emptyList()
+)
+
+class WeatherRepository(
+    context: Context,
+    private val preferencesRepository: PreferencesRepository
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
         .build()
+
+    private val cachedAdapter = moshi.adapter(CachedNetrokonaWeather::class.java)
 
     private val okHttp = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -44,143 +64,132 @@ class WeatherRepository(private val context: Context) {
         .build()
         .create(OpenMeteoForecastApi::class.java)
 
-    private val geocodingApi: OpenMeteoGeocodingApi = Retrofit.Builder()
-        .baseUrl("https://geocoding-api.open-meteo.com/")
-        .client(okHttp)
-        .addConverterFactory(MoshiConverterFactory.create(moshi))
-        .build()
-        .create(OpenMeteoGeocodingApi::class.java)
-
-    private val _weatherState = MutableStateFlow(WeatherState())
+    private val _weatherState = MutableStateFlow(
+        WeatherState(cityName = NetrokonaLocation.CITY_NAME)
+    )
     val weatherState: StateFlow<WeatherState> = _weatherState.asStateFlow()
 
     private var lastFetchMillis: Long = 0L
-    private var lastFetchKey: String = ""
 
-    fun hasLocationPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
+    init {
+        scope.launch { loadPersistedCacheIfAny() }
     }
 
-    suspend fun refreshWeather(
-        cityName: String,
-        latitude: Double,
-        longitude: Double,
-        autoLocation: Boolean,
-        force: Boolean = false
-    ) = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        var targetLat = latitude
-        var targetLon = longitude
-        var resolvedCity = cityName
+    private suspend fun loadPersistedCacheIfAny() {
+        val json = preferencesRepository.cachedWeatherJsonFlow.first() ?: return
+        val cached = runCatching { cachedAdapter.fromJson(json) }.getOrNull() ?: return
+        val count = minOf(
+            cached.forecastDates.size,
+            cached.forecastCodes.size,
+            cached.forecastMaxC.size,
+            cached.forecastMinC.size
+        )
+        val forecast = (0 until count).map { i ->
+            ForecastDay(
+                dateLabel = cached.forecastDates[i],
+                weatherCode = cached.forecastCodes[i],
+                maxTempC = cached.forecastMaxC[i],
+                minTempC = cached.forecastMinC[i]
+            )
+        }
+        lastFetchMillis = cached.updatedAtMillis
+        _weatherState.value = WeatherState(
+            isLoading = false,
+            cityName = NetrokonaLocation.CITY_NAME,
+            temperatureC = cached.temperatureC,
+            todayHighC = cached.todayHighC ?: forecast.firstOrNull()?.maxTempC,
+            todayLowC = cached.todayLowC ?: forecast.firstOrNull()?.minTempC,
+            weatherCode = cached.weatherCode,
+            humidityPercent = cached.humidityPercent,
+            windKmh = cached.windKmh,
+            updatedAtMillis = cached.updatedAtMillis,
+            forecast = forecast,
+            errorMessage = null,
+            isStale = true
+        )
+    }
 
-        if (autoLocation && hasLocationPermission()) {
-            val location = getBestLastKnownLocation()
-            if (location != null) {
-                targetLat = location.latitude
-                targetLon = location.longitude
-                resolvedCity = reverseGeocodeCity(targetLat, targetLon) ?: cityName
-            }
+    /**
+     * Fetches live Open-Meteo weather strictly for Netrokona, Bangladesh in Celsius.
+     * Never uses device GPS location and never switches to another city.
+     */
+    suspend fun refreshWeather(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (_weatherState.value.temperatureC == null) {
+            loadPersistedCacheIfAny()
         }
 
-        val fetchKey = "${"%.2f".format(Locale.US, targetLat)},${"%.2f".format(Locale.US, targetLon)}"
+        val now = System.currentTimeMillis()
         val cacheAge = now - lastFetchMillis
-        if (!force && fetchKey == lastFetchKey && cacheAge < 30 * 60 * 1000L && _weatherState.value.temperatureC != null) {
+        if (!force && cacheAge < 30 * 60 * 1000L && _weatherState.value.temperatureC != null && !_weatherState.value.isStale) {
             return@withContext
         }
 
         _weatherState.value = _weatherState.value.copy(
             isLoading = true,
-            cityName = resolvedCity,
+            cityName = NetrokonaLocation.CITY_NAME,
             errorMessage = null
         )
 
         runCatching {
             val response = forecastApi.getForecast(
-                latitude = targetLat,
-                longitude = targetLon
+                latitude = NetrokonaLocation.LATITUDE,
+                longitude = NetrokonaLocation.LONGITUDE
             )
             val current = response.current ?: error("Missing current weather data")
+            val tempC = current.temperature2m ?: error("Missing current temperature")
             val forecast = buildForecast(response.daily)
+            val todayHigh = forecast.firstOrNull()?.maxTempC
+            val todayLow = forecast.firstOrNull()?.minTempC
+            val updatedAt = System.currentTimeMillis()
 
-            lastFetchMillis = System.currentTimeMillis()
-            lastFetchKey = fetchKey
+            lastFetchMillis = updatedAt
 
-            _weatherState.value = WeatherState(
+            val newState = WeatherState(
                 isLoading = false,
-                cityName = resolvedCity,
-                temperatureC = current.temperature2m,
+                cityName = NetrokonaLocation.CITY_NAME,
+                temperatureC = tempC,
+                todayHighC = todayHigh,
+                todayLowC = todayLow,
                 weatherCode = current.weatherCode ?: 0,
                 humidityPercent = current.relativeHumidity2m,
                 windKmh = current.windSpeed10m,
-                updatedAtMillis = lastFetchMillis,
+                updatedAtMillis = updatedAt,
                 forecast = forecast,
                 errorMessage = null,
                 isStale = false
             )
+            _weatherState.value = newState
+
+            val cachePayload = CachedNetrokonaWeather(
+                temperatureC = tempC,
+                todayHighC = todayHigh,
+                todayLowC = todayLow,
+                weatherCode = newState.weatherCode,
+                humidityPercent = newState.humidityPercent,
+                windKmh = newState.windKmh,
+                updatedAtMillis = updatedAt,
+                forecastDates = forecast.map { it.dateLabel },
+                forecastCodes = forecast.map { it.weatherCode },
+                forecastMaxC = forecast.map { it.maxTempC },
+                forecastMinC = forecast.map { it.minTempC }
+            )
+            runCatching {
+                preferencesRepository.saveCachedWeatherJson(cachedAdapter.toJson(cachePayload))
+            }
         }.onFailure { err ->
             val currentState = _weatherState.value
             val hasPriorData = currentState.temperatureC != null
             _weatherState.value = currentState.copy(
                 isLoading = false,
-                cityName = resolvedCity,
+                cityName = NetrokonaLocation.CITY_NAME,
                 isStale = hasPriorData,
                 errorMessage = if (hasPriorData) {
-                    "Showing cached weather (offline)"
+                    "Offline • Showing cached Netrokona weather"
                 } else {
-                    "Weather unavailable: ${err.localizedMessage ?: "Check connection"}"
+                    "Weather unavailable offline (${err.localizedMessage ?: "Check connection"})"
                 }
             )
         }
-    }
-
-    suspend fun searchCities(query: String): List<CitySearchResult> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.length < 2) return@withContext emptyList()
-        runCatching {
-            val response = geocodingApi.searchCity(trimmed)
-            response.results.orEmpty().map {
-                CitySearchResult(
-                    name = it.name,
-                    country = it.country.orEmpty(),
-                    admin1 = it.admin1,
-                    latitude = it.latitude,
-                    longitude = it.longitude
-                )
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun getBestLastKnownLocation(): Location? {
-        if (!hasLocationPermission()) return null
-        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        val providers = listOf(
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER,
-            LocationManager.GPS_PROVIDER
-        )
-        var best: Location? = null
-        for (provider in providers) {
-            val loc = runCatching { manager.getLastKnownLocation(provider) }.getOrNull() ?: continue
-            if (best == null || loc.time > best.time) {
-                best = loc
-            }
-        }
-        return best
-    }
-
-    @Suppress("DEPRECATION")
-    private fun reverseGeocodeCity(lat: Double, lon: Double): String? {
-        return runCatching {
-            val geocoder = Geocoder(context, Locale.getDefault())
-            val list = geocoder.getFromLocation(lat, lon, 1)
-            list?.firstOrNull()?.let { addr ->
-                addr.locality ?: addr.subAdminArea ?: addr.adminArea
-            }
-        }.getOrNull()
     }
 
     private fun buildForecast(daily: DailyWeatherDto?): List<ForecastDay> {

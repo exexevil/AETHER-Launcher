@@ -38,6 +38,10 @@ class AetherLockAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun openRecentAppsNow(): Boolean {
+        return performGlobalAction(GLOBAL_ACTION_RECENTS)
+    }
+
     companion object {
         @Volatile
         private var instanceRef: WeakReference<AetherLockAccessibilityService>? = null
@@ -63,6 +67,10 @@ class AetherLockAccessibilityService : AccessibilityService() {
 
         fun tryLockScreen(): Boolean {
             return instanceRef?.get()?.lockScreenNow() ?: false
+        }
+
+        fun tryOpenRecentApps(): Boolean {
+            return instanceRef?.get()?.openRecentAppsNow() ?: false
         }
 
         fun openAccessibilitySettings(context: Context) {

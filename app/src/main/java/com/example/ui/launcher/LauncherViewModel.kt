@@ -9,7 +9,6 @@ import com.example.apps.AppRepository
 import com.example.core.model.AppCategory
 import com.example.core.model.AvailableWidgetInfo
 import com.example.core.model.BuiltInWallpaper
-import com.example.core.model.CitySearchResult
 import com.example.core.model.DrawerSortMode
 import com.example.core.model.GestureAction
 import com.example.core.model.HomeItemType
@@ -40,10 +39,12 @@ import kotlinx.coroutines.launch
 sealed interface LauncherEffect {
     data class ShowMessage(val message: String) : LauncherEffect
     data object RequestLockAccessibilityExplanation : LauncherEffect
-    data object RequestLocationPermission : LauncherEffect
     data object OpenAppDrawer : LauncherEffect
+    data object CloseAppDrawer : LauncherEffect
     data object OpenSearch : LauncherEffect
     data object OpenCustomization : LauncherEffect
+    data object OpenWidgets : LauncherEffect
+    data object OpenWallpaperSettings : LauncherEffect
     data object OpenSettings : LauncherEffect
     data class LaunchWidgetBind(val appWidgetId: Int, val providerInfo: AppWidgetProviderInfo) : LauncherEffect
     data class LaunchWidgetConfigure(val appWidgetId: Int) : LauncherEffect
@@ -56,7 +57,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val dao = database.aetherDao()
     val preferencesRepository = PreferencesRepository(application)
     val appRepository = AppRepository(application, dao)
-    val weatherRepository = WeatherRepository(application)
+    val weatherRepository = WeatherRepository(application, preferencesRepository)
     val widgetHostManager = AetherWidgetHostManager(application)
     val securityManager = SecurityManager(application)
 
@@ -102,12 +103,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     ) { apps, prefs, query, category ->
         val trimmed = query.trim()
         val searched = if (trimmed.isEmpty()) {
-            val byCategory = if (prefs.drawerShowCategories && category != AppCategory.ALL) {
+            if (prefs.drawerShowCategories && category != AppCategory.ALL) {
                 apps.filter { it.category == category }
             } else {
                 apps
             }
-            byCategory
         } else {
             apps.filter { it.displayLabel.contains(trimmed, ignoreCase = true) }
         }
@@ -127,12 +127,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _availableWidgets = MutableStateFlow<List<AvailableWidgetInfo>>(emptyList())
     val availableWidgets: StateFlow<List<AvailableWidgetInfo>> = _availableWidgets.asStateFlow()
 
-    private val _citySearchResults = MutableStateFlow<List<CitySearchResult>>(emptyList())
-    val citySearchResults: StateFlow<List<CitySearchResult>> = _citySearchResults.asStateFlow()
-
-    private val _isCitySearching = MutableStateFlow(false)
-    val isCitySearching: StateFlow<Boolean> = _isCitySearching.asStateFlow()
-
     private val _pendingWidgetPlacement = MutableStateFlow<AvailableWidgetInfo?>(null)
 
     init {
@@ -148,7 +142,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val currentItems = dao.getAllHomeItemsOnce()
             if (currentItems.isEmpty()) {
                 val seedItems = mutableListOf<HomeItemEntity>()
-                // Seed up to 4 dock apps (Phone, Messages, Browser/Chrome, Camera or first 4)
                 val preferredKeywords = listOf("dialer", "phone", "messaging", "messages", "chrome", "browser", "camera")
                 val dockApps = mutableListOf<InstalledApp>()
                 for (kw in preferredKeywords) {
@@ -181,7 +174,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
 
-                // Seed 2 starter apps cleanly in row 3 on page 0
                 val homeStarterApps = apps.filter { candidate ->
                     dockApps.none { it.componentKey == candidate.componentKey }
                 }.take(2)
@@ -210,6 +202,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun replaceSettings(next: LauncherSettings) {
+        viewModelScope.launch {
+            preferencesRepository.updateSettings { next }
+        }
+    }
+
     fun setDrawerSearchQuery(query: String) {
         _drawerSearchQuery.value = query
     }
@@ -234,12 +232,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appRepository.launchApp(app)
     }
 
+    fun launchAppByComponentKey(componentKey: String?): Boolean {
+        if (componentKey.isNullOrBlank()) return false
+        val target = allApps.value.firstOrNull { it.componentKey == componentKey } ?: return false
+        return appRepository.launchApp(target)
+    }
+
     fun addAppToHome(app: InstalledApp, targetPage: Int = 0) {
         viewModelScope.launch {
             val currentPrefs = settings.value
             val currentItems = dao.getAllHomeItemsOnce().map { it.toModel() }
-            // Find first free cell on targetPage (starting from row 1 if clock is visible on page 0)
-            val startRow = if (targetPage == 0 && currentPrefs.clockEnabled) 1 else 0
             var placed = false
             var page = targetPage
             while (!placed && page < 5) {
@@ -306,7 +308,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             if (toDock) {
                 val existingAtDock = currentItems.firstOrNull { it.isDock && it.dockIndex == dockIndex && it.id != item.id }
                 if (existingAtDock != null) {
-                    // Swap positions if moving within dock, else replace
                     if (item.isDock) {
                         dao.updateHomeItem(existingAtDock.toEntity().copy(dockIndex = item.dockIndex, gridX = item.dockIndex))
                     } else {
@@ -323,7 +324,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     )
                 )
             } else {
-                // Check bounds & collision for spanX x spanY
                 val prefs = settings.value
                 val clampedX = targetX.coerceIn(0, (prefs.gridColumns - item.spanX).coerceAtLeast(0))
                 val clampedY = targetY.coerceIn(0, (prefs.gridRows - item.spanY).coerceAtLeast(0))
@@ -333,7 +333,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
                 if (collides) {
-                    // If single-cell app swapping with another single-cell app
                     if (item.spanX == 1 && item.spanY == 1) {
                         val occupant = currentItems.firstOrNull {
                             !it.isDock && it.page == targetPage && it.gridX == clampedX && it.gridY == clampedY &&
@@ -534,11 +533,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         wallpaperOffsetY = 0f
                     )
                 }
-                _effects.tryEmit(LauncherEffect.ShowMessage("Custom wallpaper applied"))
+                _effects.tryEmit(LauncherEffect.ShowMessage("Home wallpaper applied"))
             } else {
                 _effects.tryEmit(LauncherEffect.ShowMessage("Could not load selected image"))
             }
         }
+    }
+
+    suspend fun saveDrawerWallpaperFile(uri: Uri): String? {
+        return appRepository.saveCustomDrawerWallpaper(uri)
     }
 
     fun refreshWeatherIfEnabled(force: Boolean = false) {
@@ -546,58 +549,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val prefs = settings.value
             if (!prefs.weatherEnabled) return@launch
             if (!prefs.backgroundWeatherRefresh && !force) return@launch
-            weatherRepository.refreshWeather(
-                cityName = prefs.weatherCityName,
-                latitude = prefs.weatherLatitude,
-                longitude = prefs.weatherLongitude,
-                autoLocation = prefs.weatherAutoLocation,
-                force = force
-            )
-        }
-    }
-
-    fun enableAutoWeatherLocation(granted: Boolean) {
-        if (granted) {
-            updateSettings { it.copy(weatherAutoLocation = true) }
-            refreshWeatherIfEnabled(force = true)
-        } else {
-            updateSettings { it.copy(weatherAutoLocation = false) }
-            _effects.tryEmit(LauncherEffect.ShowMessage("Location denied. You can choose any city manually."))
-        }
-    }
-
-    fun searchCities(query: String) {
-        viewModelScope.launch {
-            _isCitySearching.value = true
-            _citySearchResults.value = weatherRepository.searchCities(query)
-            _isCitySearching.value = false
-        }
-    }
-
-    fun selectManualCity(city: CitySearchResult) {
-        viewModelScope.launch {
-            preferencesRepository.updateSettings {
-                it.copy(
-                    weatherAutoLocation = false,
-                    weatherCityName = city.name,
-                    weatherLatitude = city.latitude,
-                    weatherLongitude = city.longitude
-                )
-            }
-            weatherRepository.refreshWeather(
-                cityName = city.name,
-                latitude = city.latitude,
-                longitude = city.longitude,
-                autoLocation = false,
-                force = true
-            )
-            _citySearchResults.value = emptyList()
+            weatherRepository.refreshWeather(force = force)
         }
     }
 
     fun handleDoubleTapEmptyArea() {
         val prefs = settings.value
-        if (!prefs.doubleTapToSleep) return
+        if (!prefs.doubleTapToSleep && prefs.homeDoubleTapAction != GestureAction.LOCK_SCREEN) return
         SystemLauncherUtils.performLightHaptic(getApplication())
         if (AetherLockAccessibilityService.isServiceEnabled(getApplication())) {
             val locked = AetherLockAccessibilityService.tryLockScreen()
@@ -609,15 +567,56 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun triggerGestureAction(action: GestureAction) {
+    fun triggerGestureAction(action: GestureAction, fromDrawer: Boolean = false) {
+        val appContext = getApplication<Application>()
         when (action) {
             GestureAction.NONE -> Unit
-            GestureAction.LOCK_SCREEN -> handleDoubleTapEmptyArea()
             GestureAction.OPEN_APP_DRAWER -> _effects.tryEmit(LauncherEffect.OpenAppDrawer)
-            GestureAction.OPEN_SEARCH -> _effects.tryEmit(LauncherEffect.OpenSearch)
-            GestureAction.OPEN_CUSTOMIZATION -> _effects.tryEmit(LauncherEffect.OpenCustomization)
+            GestureAction.CLOSE_APP_DRAWER -> _effects.tryEmit(LauncherEffect.CloseAppDrawer)
+            GestureAction.OPEN_SEARCH,
+            GestureAction.OPEN_APP_SEARCH -> _effects.tryEmit(LauncherEffect.OpenSearch)
+            GestureAction.OPEN_QUICK_SETTINGS -> {
+                if (!SystemLauncherUtils.expandQuickSettings(appContext)) {
+                    _effects.tryEmit(LauncherEffect.ShowMessage("Quick Settings panel restricted by system"))
+                }
+            }
+            GestureAction.EXPAND_NOTIFICATIONS -> {
+                if (!SystemLauncherUtils.expandNotificationShade(appContext)) {
+                    _effects.tryEmit(LauncherEffect.ShowMessage("Notification shade restricted by system"))
+                }
+            }
+            GestureAction.LOCK_SCREEN -> {
+                SystemLauncherUtils.performLightHaptic(appContext)
+                if (AetherLockAccessibilityService.isServiceEnabled(appContext)) {
+                    if (!AetherLockAccessibilityService.tryLockScreen()) {
+                        _effects.tryEmit(LauncherEffect.ShowScreenOffDimFallback)
+                    }
+                } else {
+                    _effects.tryEmit(LauncherEffect.RequestLockAccessibilityExplanation)
+                }
+            }
             GestureAction.OPEN_SETTINGS -> _effects.tryEmit(LauncherEffect.OpenSettings)
-            GestureAction.EXPAND_NOTIFICATIONS -> SystemLauncherUtils.expandNotificationShade(getApplication())
+            GestureAction.OPEN_RECENT_APPS -> {
+                if (AetherLockAccessibilityService.isServiceEnabled(appContext)) {
+                    if (!AetherLockAccessibilityService.tryOpenRecentApps()) {
+                        _effects.tryEmit(LauncherEffect.ShowMessage("Unable to open Recent Apps"))
+                    }
+                } else {
+                    _effects.tryEmit(LauncherEffect.ShowMessage("Enable AETHER Accessibility service for Recents shortcut"))
+                }
+            }
+            GestureAction.LAUNCH_SELECTED_APP -> {
+                val targetKey = settings.value.gestureLaunchAppKey
+                val launched = launchAppByComponentKey(targetKey)
+                if (launched && fromDrawer) {
+                    _effects.tryEmit(LauncherEffect.CloseAppDrawer)
+                } else if (!launched) {
+                    _effects.tryEmit(LauncherEffect.ShowMessage("Select an app in Gestures settings first"))
+                }
+            }
+            GestureAction.OPEN_WIDGETS -> _effects.tryEmit(LauncherEffect.OpenWidgets)
+            GestureAction.OPEN_WALLPAPER_SETTINGS -> _effects.tryEmit(LauncherEffect.OpenWallpaperSettings)
+            GestureAction.OPEN_CUSTOMIZATION -> _effects.tryEmit(LauncherEffect.OpenCustomization)
         }
     }
 

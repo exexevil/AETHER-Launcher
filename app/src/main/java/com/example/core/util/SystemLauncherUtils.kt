@@ -44,14 +44,38 @@ object SystemLauncherUtils {
         runCatching { context.startActivity(intent) }
     }
 
+    fun openSystemWallpaperChooser(context: Context): Boolean {
+        val chooserIntent = Intent(Intent.ACTION_SET_WALLPAPER).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(Intent.createChooser(chooserIntent, "Set Wallpaper").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            true
+        }.getOrDefault(false)
+    }
+
     @SuppressLint("WrongConstant")
-    fun expandNotificationShade(context: Context) {
-        runCatching {
-            val service = context.getSystemService("statusbar") ?: return
+    fun expandNotificationShade(context: Context): Boolean {
+        return runCatching {
+            val service = context.getSystemService("statusbar") ?: return false
             val statusbarManager = Class.forName("android.app.StatusBarManager")
             val method = statusbarManager.getMethod("expandNotificationsPanel")
             method.invoke(service)
-        }
+            true
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("WrongConstant")
+    fun expandQuickSettings(context: Context): Boolean {
+        return runCatching {
+            val service = context.getSystemService("statusbar") ?: return false
+            val statusbarManager = Class.forName("android.app.StatusBarManager")
+            val method = statusbarManager.getMethod("expandSettingsPanel")
+            method.invoke(service)
+            true
+        }.getOrDefault(false)
     }
 
     fun performLightHaptic(context: Context) {

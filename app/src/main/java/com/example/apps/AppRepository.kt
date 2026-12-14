@@ -338,6 +338,19 @@ class AppRepository(
         if (ok) dest.absolutePath else null
     }
 
+    suspend fun saveCustomDrawerWallpaper(uri: Uri): String? = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "drawer_wallpaper").apply { mkdirs() }
+        val dest = File(dir, "drawer_bg_${System.currentTimeMillis()}.jpg")
+        dir.listFiles()?.forEach { if (it.isFile) it.delete() }
+        val ok = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { out -> input.copyTo(out) }
+                true
+            } ?: false
+        }.getOrDefault(false)
+        if (ok) dest.absolutePath else null
+    }
+
     fun clearIconCaches() {
         iconCache.clear()
         customIconCache.clear()

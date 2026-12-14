@@ -4,12 +4,12 @@ import android.appwidget.AppWidgetHostView
 import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -39,12 +39,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,9 +60,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -84,13 +84,17 @@ import com.example.core.model.InstalledApp
 import com.example.core.model.LauncherSettings
 import com.example.core.model.PageIndicatorStyle
 import com.example.core.model.WeatherState
+import com.example.core.model.WeatherWidgetSize
+import com.example.ui.apps.LauncherSearchBar
 import com.example.ui.components.AppIconTile
+import com.example.ui.components.aetherGlass
 import com.example.ui.theme.LocalAetherTokens
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.widgets.AetherWidgetHostManager
 import com.example.widgets.BuiltInClockWidget
 import com.example.widgets.BuiltInWeatherWidget
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -116,7 +120,7 @@ fun HomeScreen(
     onDoubleTapEmpty: () -> Unit,
     onGestureAction: (GestureAction) -> Unit,
     onRefreshWeather: () -> Unit,
-    onOpenCityPicker: () -> Unit,
+    onOpenWeatherDialog: () -> Unit,
     onOpenClockCustomization: () -> Unit
 ) {
     val tokens = LocalAetherTokens.current
@@ -131,11 +135,22 @@ fun HomeScreen(
         placements.filter { it.isDock }.associateBy { it.dockIndex }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Wallpaper Layer
+    val dispatchDoubleTap: () -> Unit = {
+        if (settings.homeDoubleTapAction == GestureAction.LOCK_SCREEN) {
+            onDoubleTapEmpty()
+        } else {
+            onGestureAction(settings.homeDoubleTapAction)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("home_screen_root")
+    ) {
+        // Wallpaper Layer (Home Screen ONLY)
         WallpaperBackdrop(settings = settings)
 
-        // Gesture + Content Layer
         var verticalDragTotal by remember { mutableFloatStateOf(0f) }
 
         Column(
@@ -143,12 +158,100 @@ fun HomeScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .pointerInput(settings.doubleTapToSleep, settings.swipeUpAction, settings.swipeDownAction) {
+                // Multi-touch (Two-Finger Tap / Swipe Up / Swipe Down)
+                .pointerInput(
+                    settings.homeTwoFingerTapAction,
+                    settings.homeTwoFingerSwipeUpAction,
+                    settings.homeTwoFingerSwipeDownAction
+                ) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var twoFingersActive = false
+                        var startCenterY = 0f
+                        var lastCenterY = 0f
+                        var startTime = 0L
+                        var maxTravel = 0f
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.size == 2) {
+                                val cy = (pressed[0].position.y + pressed[1].position.y) / 2f
+                                if (!twoFingersActive) {
+                                    twoFingersActive = true
+                                    startCenterY = cy
+                                    lastCenterY = cy
+                                    startTime = System.currentTimeMillis()
+                                    maxTravel = 0f
+                                } else {
+                                    lastCenterY = cy
+                                    maxTravel = maxOf(maxTravel, abs(cy - startCenterY))
+                                }
+                                pressed.forEach { it.consume() }
+                            } else if (twoFingersActive && pressed.isEmpty()) {
+                                val dy = lastCenterY - startCenterY
+                                val elapsed = System.currentTimeMillis() - startTime
+                                when {
+                                    dy < -80f -> onGestureAction(settings.homeTwoFingerSwipeUpAction)
+                                    dy > 80f -> onGestureAction(settings.homeTwoFingerSwipeDownAction)
+                                    maxTravel < 28f && elapsed < 380L -> onGestureAction(settings.homeTwoFingerTapAction)
+                                }
+                                break
+                            } else if (pressed.isEmpty()) {
+                                break
+                            }
+                        }
+                    }
+                }
+                // Boundary horizontal edge swipes (Swipe Left / Swipe Right when pager is at boundary)
+                .pointerInput(
+                    settings.homeSwipeLeftAction,
+                    settings.homeSwipeRightAction,
+                    pagerState.currentPage,
+                    pageCount
+                ) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var dxTotal = 0f
+                        var dyTotal = 0f
+                        var lastX = down.position.x
+                        var lastY = down.position.y
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (abs(dxTotal) > 110f && abs(dxTotal) > abs(dyTotal) * 1.4f) {
+                                    if (dxTotal < 0f && pagerState.currentPage >= pageCount - 1) {
+                                        onGestureAction(settings.homeSwipeLeftAction)
+                                    } else if (dxTotal > 0f && pagerState.currentPage == 0) {
+                                        onGestureAction(settings.homeSwipeRightAction)
+                                    }
+                                }
+                                break
+                            }
+                            if (!change.isConsumed) {
+                                dxTotal += change.position.x - lastX
+                                dyTotal += change.position.y - lastY
+                            }
+                            lastX = change.position.x
+                            lastY = change.position.y
+                        }
+                    }
+                }
+                // Single-finger Tap / Double Tap / Long Press
+                .pointerInput(
+                    settings.homeSingleTapAction,
+                    settings.homeDoubleTapAction,
+                    settings.homeLongPressAction
+                ) {
                     detectTapGestures(
-                        onDoubleTap = { onDoubleTapEmpty() },
-                        onLongPress = { onOpenCustomization() }
+                        onTap = if (settings.homeSingleTapAction != GestureAction.NONE) {
+                            { onGestureAction(settings.homeSingleTapAction) }
+                        } else null,
+                        onDoubleTap = { dispatchDoubleTap() },
+                        onLongPress = { onGestureAction(settings.homeLongPressAction) }
                     )
                 }
+                // Single-finger Swipe Up / Swipe Down
                 .pointerInput(settings.swipeUpAction, settings.swipeDownAction) {
                     detectVerticalDragGestures(
                         onDragStart = { verticalDragTotal = 0f },
@@ -218,53 +321,29 @@ fun HomeScreen(
                 }
             }
 
-            // Optional Home Search Pill
+            // Optional Home Search Pill using full Search Customization
             if (settings.showHomeSearchBar) {
-                Surface(
-                    color = tokens.glassSurface,
-                    shape = RoundedCornerShape(28.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                        .height(48.dp)
-                        .border(1.dp, tokens.glassBorder, RoundedCornerShape(28.dp))
-                        .clip(RoundedCornerShape(28.dp))
-                        .clickable(onClick = onOpenSearch)
-                        .testTag("home_search_pill")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search apps",
-                                tint = Color.White.copy(alpha = 0.85f)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = "Search apps…",
-                                fontFamily = PlusJakartaSansFontFamily,
-                                fontSize = 14.sp,
-                                color = Color.White.copy(alpha = 0.65f)
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "AETHER Settings",
-                                tint = Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    LauncherSearchBar(
+                        settings = settings,
+                        query = "",
+                        readOnly = true,
+                        onReadOnlyClick = onOpenSearch,
+                        trailingContent = {
+                            IconButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "AETHER Settings",
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("home_search_pill")
+                    )
                 }
             }
 
@@ -293,6 +372,8 @@ fun HomeScreen(
                             onStartMovingItem(null)
                         } else if (editingWidget != null) {
                             onSelectWidgetToEdit(null)
+                        } else if (settings.homeSingleTapAction != GestureAction.NONE) {
+                            onGestureAction(settings.homeSingleTapAction)
                         }
                     },
                     onDropToAdjacentPage = { delta ->
@@ -306,10 +387,10 @@ fun HomeScreen(
                     onResizeWidget = onResizeWidget,
                     onRemoveHomeItem = onRemoveHomeItem,
                     onRefreshWeather = onRefreshWeather,
-                    onOpenCityPicker = onOpenCityPicker,
+                    onOpenWeatherDialog = onOpenWeatherDialog,
                     onOpenClockCustomization = onOpenClockCustomization,
-                    onDoubleTapEmpty = onDoubleTapEmpty,
-                    onLongPressEmpty = onOpenCustomization
+                    onDoubleTapEmpty = dispatchDoubleTap,
+                    onLongPressEmpty = { onGestureAction(settings.homeLongPressAction) }
                 )
             }
 
@@ -347,7 +428,13 @@ fun HomeScreen(
 
 @Composable
 private fun WallpaperBackdrop(settings: LauncherSettings) {
-    val blurMod = if (settings.wallpaperBlurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val tokens = LocalAetherTokens.current
+    val blurMod = if (
+        settings.wallpaperBlurEnabled &&
+        !settings.glassLowPowerFallback &&
+        !settings.reducedMotion &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    ) {
         Modifier.blur(18.dp)
     } else {
         Modifier
@@ -356,7 +443,7 @@ private fun WallpaperBackdrop(settings: LauncherSettings) {
     Box(modifier = Modifier.fillMaxSize()) {
         when (settings.wallpaperSource) {
             BuiltInWallpaper.SYSTEM_LIVE -> {
-                // Transparent so the underlying Android system wallpaper shows through
+                // Transparent so Android system live/static wallpaper shows through
             }
             BuiltInWallpaper.AURORA_GLASS -> {
                 Image(
@@ -364,6 +451,18 @@ private fun WallpaperBackdrop(settings: LauncherSettings) {
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().then(blurMod)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    tokens.backgroundGradientStart.copy(alpha = 0.25f),
+                                    tokens.backgroundGradientEnd.copy(alpha = 0.20f)
+                                )
+                            )
+                        )
                 )
             }
             BuiltInWallpaper.NEBULA_MINIMAL -> {
@@ -435,7 +534,7 @@ private fun HomePageGrid(
     onResizeWidget: (HomePlacement, Int, Int, Int, Int) -> Unit,
     onRemoveHomeItem: (HomePlacement) -> Unit,
     onRefreshWeather: () -> Unit,
-    onOpenCityPicker: () -> Unit,
+    onOpenWeatherDialog: () -> Unit,
     onOpenClockCustomization: () -> Unit,
     onDoubleTapEmpty: () -> Unit,
     onLongPressEmpty: () -> Unit
@@ -448,7 +547,6 @@ private fun HomePageGrid(
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        // Page 0 header: built-in Clock & Weather widgets
         if (pageIndex == 0 && (settings.clockEnabled || settings.weatherEnabled)) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -457,15 +555,23 @@ private fun HomePageGrid(
                 if (settings.clockEnabled) {
                     BuiltInClockWidget(
                         settings = settings,
+                        weather = weatherState,
+                        onRefreshWeather = onRefreshWeather,
+                        onWeatherClick = onOpenWeatherDialog,
                         onClick = onOpenClockCustomization
                     )
                 }
-                if (settings.weatherEnabled) {
+                val showSeparateWeather = settings.weatherEnabled && (
+                    !settings.clockEnabled ||
+                        !settings.widgetThemeStyle.includesWeather ||
+                        settings.weatherSize == WeatherWidgetSize.LARGE
+                    )
+                if (showSeparateWeather) {
                     BuiltInWeatherWidget(
                         weather = weatherState,
                         settings = settings,
                         onRefresh = onRefreshWeather,
-                        onSelectCityClick = onOpenCityPicker
+                        onClick = onOpenWeatherDialog
                     )
                 }
             }
@@ -487,7 +593,6 @@ private fun HomePageGrid(
             val cellWDp = with(density) { cellW.toDp() }
             val cellHDp = with(density) { cellH.toDp() }
 
-            // Interactive cell targets when moving or double-tapping empty area
             for (y in 0 until rows) {
                 for (x in 0 until cols) {
                     val leftPx = (x * (cellW + hSpacingPx)).roundToInt()
@@ -510,8 +615,11 @@ private fun HomePageGrid(
                                 } else if (movingItem != null) {
                                     Modifier.clickable { onTapEmptyCell(x, y) }
                                 } else {
-                                    Modifier.pointerInput(x, y) {
+                                    Modifier.pointerInput(x, y, settings.homeSingleTapAction) {
                                         detectTapGestures(
+                                            onTap = if (settings.homeSingleTapAction != GestureAction.NONE) {
+                                                { onTapEmptyCell(x, y) }
+                                            } else null,
                                             onDoubleTap = { onDoubleTapEmpty() },
                                             onLongPress = { onLongPressEmpty() }
                                         )
@@ -522,7 +630,6 @@ private fun HomePageGrid(
                 }
             }
 
-            // Render placed apps & real Android widgets
             pageItems.forEach { placement ->
                 val clampedX = placement.gridX.coerceIn(0, cols - 1)
                 val clampedY = placement.gridY.coerceIn(0, rows - 1)
@@ -648,7 +755,6 @@ private fun HomePageGrid(
                                     }
                                 }
 
-                                // Resize & Move & Remove Overlay
                                 if (isEditingThis) {
                                     Box(
                                         modifier = Modifier
@@ -806,20 +912,22 @@ private fun HomeDock(
     onOpenDrawer: () -> Unit
 ) {
     val tokens = LocalAetherTokens.current
-    val bgAlpha = if (settings.dockTransparent) 0f else settings.dockBackgroundAlpha.coerceIn(0f, 0.9f)
+    val bgAlpha = if (settings.dockTransparent) 0f else settings.dockBackgroundAlpha.coerceIn(0f, 0.92f)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(28.dp))
             .then(
                 if (bgAlpha > 0.02f) {
-                    Modifier
-                        .background(tokens.cardSurface.copy(alpha = bgAlpha))
-                        .border(1.dp, tokens.glassBorder, RoundedCornerShape(28.dp))
+                    Modifier.aetherGlass(
+                        cornerRadius = 28.dp,
+                        alphaOverride = bgAlpha,
+                        tintOverride = tokens.cardSurface,
+                        enableShadow = false
+                    )
                 } else {
-                    Modifier
+                    Modifier.clip(RoundedCornerShape(28.dp))
                 }
             )
             .padding(horizontal = 12.dp, vertical = 10.dp)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.LocationOn
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,13 +34,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.model.LauncherSettings
+import com.example.core.model.NetrokonaLocation
 import com.example.core.model.WeatherState
 import com.example.core.model.WeatherWidgetSize
+import com.example.core.model.WidgetThemeStyle
 import com.example.ui.theme.LocalAetherTokens
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
@@ -48,29 +53,42 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * Netrokona, Bangladesh Weather Widget (Celsius-only, live Open-Meteo data + persistent offline cache).
+ */
 @Composable
 fun BuiltInWeatherWidget(
     weather: WeatherState,
     settings: LauncherSettings,
     modifier: Modifier = Modifier,
     onRefresh: () -> Unit,
-    onSelectCityClick: () -> Unit
+    onClick: () -> Unit
 ) {
     val tokens = LocalAetherTokens.current
-    val textColor = Color(settings.weatherColorHex)
-    val mutedColor = textColor.copy(alpha = 0.74f)
-    val bgAlpha = settings.weatherBackgroundAlpha.coerceIn(0f, 0.95f)
+    val textColor = if (settings.clockUseThemeColor) {
+        MaterialTheme.colorScheme.onBackground
+    } else {
+        Color(settings.weatherColorHex)
+    }
+    val mutedColor = textColor.copy(alpha = 0.76f)
+    val bgAlpha = if (settings.widgetThemeStyle == WidgetThemeStyle.FROSTED_GLASS_WEATHER) {
+        settings.weatherBackgroundAlpha.coerceAtLeast(0.45f)
+    } else {
+        settings.weatherBackgroundAlpha.coerceIn(0f, 0.95f)
+    }
 
-    val tempText = weather.temperatureC?.let { tempC ->
-        val value = if (settings.weatherUseFahrenheit) (tempC * 9.0 / 5.0 + 32.0) else tempC
-        val unit = if (settings.weatherUseFahrenheit) "°F" else "°C"
-        "${value.roundToInt()}$unit"
-    } ?: "--°"
+    val tempText = weather.temperatureC?.let { "${it.roundToInt()}°C" } ?: "--°C"
 
     val condition = if (weather.temperatureC != null) {
         WeatherRepository.weatherConditionLabel(weather.weatherCode)
     } else {
-        weather.errorMessage ?: "Tap to update"
+        weather.errorMessage ?: "Tap refresh for Netrokona weather"
+    }
+
+    val highLowText = if (weather.todayHighC != null && weather.todayLowC != null) {
+        "H:${weather.todayHighC.roundToInt()}° L:${weather.todayLowC.roundToInt()}°"
+    } else {
+        null
     }
 
     val updatedLabel = if (weather.updatedAtMillis > 0L) {
@@ -79,20 +97,24 @@ fun BuiltInWeatherWidget(
         null
     }
 
+    val cornerDp = settings.glassCornerRadiusDp.coerceIn(8, 32).dp
+    val shape = RoundedCornerShape(cornerDp)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .testTag("builtin_weather_widget")
+            .clip(shape)
             .then(
                 if (bgAlpha > 0.02f) {
                     Modifier
-                        .background(tokens.cardSurface.copy(alpha = bgAlpha))
-                        .border(1.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
+                        .background(tokens.glassSurface.copy(alpha = bgAlpha))
+                        .border(1.dp, tokens.glassBorder, shape)
                 } else {
                     Modifier
                 }
             )
-            .clickable(onClick = onSelectCityClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Row(
@@ -130,55 +152,100 @@ fun BuiltInWeatherWidget(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(bottom = 3.dp)
                         )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.LocationOn,
-                            contentDescription = "City",
-                            tint = mutedColor,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = weather.cityName,
-                            fontFamily = PlusJakartaSansFontFamily,
-                            fontSize = 12.sp,
-                            color = mutedColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (settings.weatherShowHumidity && weather.humidityPercent != null && settings.weatherSize != WeatherWidgetSize.SMALL) {
-                            Spacer(Modifier.width(10.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.WaterDrop,
-                                contentDescription = "Humidity",
-                                tint = tokens.accent,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Spacer(Modifier.width(2.dp))
-                            Text(
-                                text = "${weather.humidityPercent}%",
-                                fontFamily = PlusJakartaSansFontFamily,
-                                fontSize = 12.sp,
-                                color = mutedColor
-                            )
-                        }
-                        if (updatedLabel != null && settings.weatherSize != WeatherWidgetSize.SMALL) {
+                        if (highLowText != null && settings.weatherSize != WeatherWidgetSize.SMALL) {
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (weather.isStale) "• Cached $updatedLabel" else "• $updatedLabel",
+                                text = highLowText,
                                 fontFamily = PlusJakartaSansFontFamily,
-                                fontSize = 11.sp,
-                                color = mutedColor.copy(alpha = 0.7f)
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = tokens.accent,
+                                modifier = Modifier.padding(bottom = 3.dp)
                             )
                         }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocationOn,
+                                contentDescription = "Fixed location Netrokona",
+                                tint = tokens.accent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = NetrokonaLocation.CITY_NAME,
+                                fontFamily = PlusJakartaSansFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = mutedColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (settings.weatherShowHumidity && weather.humidityPercent != null && settings.weatherSize != WeatherWidgetSize.SMALL) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WaterDrop,
+                                    contentDescription = "Humidity",
+                                    tint = tokens.accent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    text = "${weather.humidityPercent}%",
+                                    fontFamily = PlusJakartaSansFontFamily,
+                                    fontSize = 12.sp,
+                                    color = mutedColor
+                                )
+                            }
+                        }
+                        if (settings.weatherShowWind && weather.windKmh != null && settings.weatherSize != WeatherWidgetSize.SMALL) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Air,
+                                    contentDescription = "Wind speed",
+                                    tint = tokens.accent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    text = "${weather.windKmh.roundToInt()} km/h",
+                                    fontFamily = PlusJakartaSansFontFamily,
+                                    fontSize = 12.sp,
+                                    color = mutedColor
+                                )
+                            }
+                        }
+                    }
+
+                    if (updatedLabel != null || weather.errorMessage != null) {
+                        Text(
+                            text = buildString {
+                                if (updatedLabel != null) {
+                                    append(if (weather.isStale) "Cached $updatedLabel" else "Updated $updatedLabel")
+                                }
+                                if (weather.isStale && weather.errorMessage != null) {
+                                    append(" • Offline")
+                                }
+                            },
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 10.sp,
+                            color = mutedColor.copy(alpha = 0.72f)
+                        )
                     }
                 }
             }
 
             IconButton(
                 onClick = onRefresh,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("weather_refresh_button")
             ) {
                 if (weather.isLoading) {
                     CircularProgressIndicator(
@@ -189,7 +256,7 @@ fun BuiltInWeatherWidget(
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh weather",
+                        contentDescription = "Refresh Netrokona weather",
                         tint = mutedColor,
                         modifier = Modifier.size(18.dp)
                     )
@@ -207,8 +274,6 @@ fun BuiltInWeatherWidget(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 weather.forecast.take(4).forEach { day ->
-                    val maxT = formatTempValue(day.maxTempC, settings.weatherUseFahrenheit)
-                    val minT = formatTempValue(day.minTempC, settings.weatherUseFahrenheit)
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.weight(1f)
@@ -228,7 +293,7 @@ fun BuiltInWeatherWidget(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "$maxT° / $minT°",
+                            text = "${day.maxTempC.roundToInt()}° / ${day.minTempC.roundToInt()}°",
                             fontFamily = PlusJakartaSansFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
@@ -239,11 +304,6 @@ fun BuiltInWeatherWidget(
             }
         }
     }
-}
-
-private fun formatTempValue(tempC: Double, fahrenheit: Boolean): Int {
-    val v = if (fahrenheit) (tempC * 9.0 / 5.0 + 32.0) else tempC
-    return v.roundToInt()
 }
 
 fun weatherCodeToIcon(code: Int): ImageVector = when (code) {

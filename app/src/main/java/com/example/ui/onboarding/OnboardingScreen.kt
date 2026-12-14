@@ -33,8 +33,8 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
@@ -67,12 +67,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.model.AccentPreset
+import com.example.core.model.AetherThemeId
 import com.example.core.model.LauncherSettings
-import com.example.core.model.ThemeMode
 import com.example.core.util.SystemLauncherUtils
 import com.example.ui.theme.LocalAetherTokens
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
+import com.example.ui.theme.themeSpecFor
 import com.example.ui.theme.toColors
 
 @Composable
@@ -111,7 +112,6 @@ fun OnboardingScreen(
                 .align(Alignment.Center)
                 .padding(horizontal = 24.dp, vertical = 18.dp)
         ) {
-            // Top bar with step indicators & Skip
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -230,7 +230,7 @@ private fun WelcomeStep() {
         )
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "A fast, deeply customizable native Android home launcher built with crisp glass aesthetics, real Android widgets, and private biometric app protection.",
+            text = "A fast, deeply customizable native Android home launcher built with crisp glassmorphism, real Android widgets, 10 distinct themes, and private biometric app protection.",
             fontFamily = PlusJakartaSansFontFamily,
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -253,13 +253,13 @@ private fun FeaturesOverviewStep() {
         )
         FeatureRowCard(
             icon = Icons.Rounded.Widgets,
-            title = "Real Android Widgets & Clock",
-            subtitle = "Host live system widgets alongside built-in AETHER Clock & Open-Meteo Weather."
+            title = "10 Stylish Widgets & Netrokona Weather",
+            subtitle = "Real Android widgets alongside customizable clock styles and live Open-Meteo Netrokona weather."
         )
         FeatureRowCard(
             icon = Icons.Rounded.Apps,
-            title = "Instant Cached App Drawer",
-            subtitle = "Zero-lag search, 3–6 columns, custom icon shapes, custom app icons & names."
+            title = "Custom App List & Instant Search",
+            subtitle = "Independent drawer backgrounds, customizable search bar, categories, and custom app icons."
         )
         FeatureRowCard(
             icon = Icons.Rounded.Lock,
@@ -268,8 +268,8 @@ private fun FeaturesOverviewStep() {
         )
         FeatureRowCard(
             icon = Icons.Rounded.TouchApp,
-            title = "Fluid Gestures",
-            subtitle = "Swipe up for apps, swipe down for search, and optional double-tap to lock."
+            title = "Home & App List Gestures",
+            subtitle = "Multi-finger taps, directional swipes, and global swipe-down from anywhere in the app list."
         )
     }
 }
@@ -287,20 +287,29 @@ private fun ThemeSelectionStep(
             Icon(Icons.Rounded.Palette, contentDescription = null, tint = LocalAetherTokens.current.accent)
             Spacer(Modifier.width(10.dp))
             Text(
-                text = "Choose Your Look",
+                text = "Choose Your Theme",
                 fontFamily = SpaceGroteskFontFamily,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold
             )
         }
 
-        Text("Theme Mode", fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ThemeMode.entries.forEach { mode ->
+        Text("10 Modern Themes", fontWeight = FontWeight.SemiBold)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(AetherThemeId.entries) { theme ->
+                val spec = themeSpecFor(theme)
                 FilterChip(
-                    selected = settings.themeMode == mode,
-                    onClick = { onUpdateSettings { it.copy(themeMode = mode) } },
-                    label = { Text(mode.label) }
+                    selected = settings.selectedTheme == theme,
+                    onClick = { onUpdateSettings { it.copy(selectedTheme = theme) } },
+                    leadingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(spec.primaryAccent)
+                        )
+                    },
+                    label = { Text(theme.title) }
                 )
             }
         }
@@ -309,7 +318,7 @@ private fun ThemeSelectionStep(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(AccentPreset.entries) { preset ->
                 val (c1, _) = preset.toColors()
-                val selected = settings.accentPreset == preset
+                val selected = !settings.useCustomAccent && settings.accentPreset == preset
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
                         modifier = Modifier
@@ -321,7 +330,9 @@ private fun ThemeSelectionStep(
                                 color = if (selected) Color.White else Color.Transparent,
                                 shape = CircleShape
                             )
-                            .clickable { onUpdateSettings { it.copy(accentPreset = preset) } }
+                            .clickable {
+                                onUpdateSettings { it.copy(useCustomAccent = false, accentPreset = preset) }
+                            }
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(preset.label.substringBefore(" "), fontSize = 11.sp)
@@ -376,7 +387,7 @@ private fun HomePreferencesStep(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Show Clock & Date Header")
+            Text("Show Clock & Netrokona Weather")
             Switch(
                 checked = settings.clockEnabled,
                 onCheckedChange = { v -> onUpdateSettings { it.copy(clockEnabled = v) } }
@@ -398,19 +409,19 @@ private fun PermissionsOverviewStep() {
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "AETHER never asks for permissions upfront. Special permissions are only requested if and when you enable their feature:",
+            text = "AETHER requests no intrusive permissions. Netrokona weather uses Open-Meteo without GPS tracking, and media selection uses the zero-permission Photo Picker.",
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         FeatureRowCard(
-            icon = Icons.Rounded.LocationOn,
-            title = "Coarse Location (Optional)",
-            subtitle = "Only requested if you turn on automatic Weather location. Manual city search works without it."
+            icon = Icons.Rounded.Shield,
+            title = "Zero Location Tracking",
+            subtitle = "Built-in Netrokona, Bangladesh weather runs directly without accessing your GPS location."
         )
         FeatureRowCard(
             icon = Icons.Rounded.TouchApp,
             title = "Accessibility Service (Optional)",
-            subtitle = "Only used for Double Tap to Sleep screen lock. Never collects keystrokes or reads screen text."
+            subtitle = "Only used if you enable Double Tap to Sleep or Recent Apps gesture. Never reads screen text."
         )
     }
 }

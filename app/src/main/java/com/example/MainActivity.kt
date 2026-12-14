@@ -1,6 +1,5 @@
 package com.example
 
-import android.Manifest
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Intent
@@ -30,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,7 +54,7 @@ import com.example.ui.security.HiddenAppsVaultScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsSection
 import com.example.ui.theme.AetherLauncherTheme
-import com.example.ui.weather.CityPickerDialog
+import com.example.ui.weather.NetrokonaWeatherDialog
 
 class MainActivity : FragmentActivity() {
 
@@ -68,13 +68,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 
-            AetherLauncherTheme(
-                themeMode = settings.themeMode,
-                accentPreset = settings.accentPreset,
-                glassEnabled = settings.glassEnabled,
-                transparencyAlpha = settings.transparencyAlpha,
-                reducedMotion = settings.reducedMotion
-            ) {
+            AetherLauncherTheme(settings = settings) {
                 AetherLauncherRoot(
                     viewModel = viewModel,
                     homePressTick = homePressTrigger.value
@@ -150,17 +144,16 @@ private fun AetherLauncherRoot(
     val searchQuery by viewModel.drawerSearchQuery.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedDrawerCategory.collectAsStateWithLifecycle()
     val availableWidgets by viewModel.availableWidgets.collectAsStateWithLifecycle()
-    val citySearchResults by viewModel.citySearchResults.collectAsStateWithLifecycle()
-    val isCitySearching by viewModel.isCitySearching.collectAsStateWithLifecycle()
 
     val appsByKey = remember(allApps) { allApps.associateBy { it.componentKey } }
 
     var isDrawerOpen by remember { mutableStateOf(false) }
     var focusSearchOnOpen by remember { mutableStateOf(false) }
     var showCustomizationSheet by remember { mutableStateOf(false) }
+    var customizationSheetTab by remember { mutableIntStateOf(0) }
     var activeOverlay by remember { mutableStateOf(ActiveOverlay.NONE) }
     var initialSettingsSection by remember { mutableStateOf<SettingsSection?>(null) }
-    var showCityPicker by remember { mutableStateOf(false) }
+    var showWeatherDialog by remember { mutableStateOf(false) }
     var showAccessibilityExplanation by remember { mutableStateOf(false) }
     var showDimSleepOverlay by remember { mutableStateOf(false) }
 
@@ -168,7 +161,6 @@ private fun AetherLauncherRoot(
     var movingItem by remember { mutableStateOf<HomePlacement?>(null) }
     var editingWidget by remember { mutableStateOf<HomePlacement?>(null) }
 
-    // Return to clean home screen when hardware/gesture Home is pressed
     LaunchedEffect(homePressTick) {
         if (homePressTick > 0L) {
             isDrawerOpen = false
@@ -179,15 +171,9 @@ private fun AetherLauncherRoot(
         }
     }
 
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        viewModel.enableAutoWeatherLocation(granted)
-    }
-
     val defaultLauncherIntentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
-    ) { /* Result reflected automatically via RoleManager / PackageManager check */ }
+    ) { /* Reflected automatically */ }
 
     val widgetBindLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -205,18 +191,28 @@ private fun AetherLauncherRoot(
                 LauncherEffect.RequestLockAccessibilityExplanation -> {
                     showAccessibilityExplanation = true
                 }
-                LauncherEffect.RequestLocationPermission -> {
-                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                }
                 LauncherEffect.OpenAppDrawer -> {
                     focusSearchOnOpen = false
                     isDrawerOpen = true
+                }
+                LauncherEffect.CloseAppDrawer -> {
+                    isDrawerOpen = false
+                    viewModel.setDrawerSearchQuery("")
                 }
                 LauncherEffect.OpenSearch -> {
                     focusSearchOnOpen = true
                     isDrawerOpen = true
                 }
                 LauncherEffect.OpenCustomization -> {
+                    customizationSheetTab = 0
+                    showCustomizationSheet = true
+                }
+                LauncherEffect.OpenWidgets -> {
+                    customizationSheetTab = 1
+                    showCustomizationSheet = true
+                }
+                LauncherEffect.OpenWallpaperSettings -> {
+                    customizationSheetTab = 2
                     showCustomizationSheet = true
                 }
                 LauncherEffect.OpenSettings -> {
@@ -257,7 +253,6 @@ private fun AetherLauncherRoot(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Home Screen (always rendered at base for instant startup)
         HomeScreen(
             settings = settings,
             appsByKey = appsByKey,
@@ -283,22 +278,24 @@ private fun AetherLauncherRoot(
                 focusSearchOnOpen = false
                 isDrawerOpen = true
             },
-            onOpenCustomization = { showCustomizationSheet = true },
+            onOpenCustomization = {
+                customizationSheetTab = 0
+                showCustomizationSheet = true
+            },
             onOpenSettings = {
                 initialSettingsSection = null
                 activeOverlay = ActiveOverlay.SETTINGS
             },
             onDoubleTapEmpty = viewModel::handleDoubleTapEmptyArea,
-            onGestureAction = viewModel::triggerGestureAction,
+            onGestureAction = { action -> viewModel.triggerGestureAction(action, fromDrawer = false) },
             onRefreshWeather = { viewModel.refreshWeatherIfEnabled(force = true) },
-            onOpenCityPicker = { showCityPicker = true },
+            onOpenWeatherDialog = { showWeatherDialog = true },
             onOpenClockCustomization = {
-                initialSettingsSection = SettingsSection.WIDGETS
+                initialSettingsSection = SettingsSection.CLOCK_AND_DATE
                 activeOverlay = ActiveOverlay.SETTINGS
             }
         )
 
-        // App Drawer Overlay
         val animDuration = if (settings.animationsEnabled && !settings.reducedMotion) 240 else 0
         AnimatedVisibility(
             visible = isDrawerOpen && activeOverlay == ActiveOverlay.NONE,
@@ -330,6 +327,7 @@ private fun AetherLauncherRoot(
                     initialSettingsSection = null
                     activeOverlay = ActiveOverlay.SETTINGS
                 },
+                onGestureAction = { action -> viewModel.triggerGestureAction(action, fromDrawer = true) },
                 onClose = {
                     isDrawerOpen = false
                     viewModel.setDrawerSearchQuery("")
@@ -337,7 +335,6 @@ private fun AetherLauncherRoot(
             )
         }
 
-        // Settings Screen Overlay
         AnimatedVisibility(
             visible = activeOverlay == ActiveOverlay.SETTINGS,
             enter = fadeIn(tween(animDuration)),
@@ -345,19 +342,27 @@ private fun AetherLauncherRoot(
         ) {
             SettingsScreen(
                 settings = settings,
+                allApps = allApps,
+                weatherState = weatherState,
                 initialSection = initialSettingsSection,
                 cacheSizeKb = viewModel.appRepository.getIconCacheSizeKb(),
-                hasLocationPermission = viewModel.weatherRepository.hasLocationPermission(),
-                onUpdateSettings = viewModel::updateSettings,
+                onReplaceSettings = { next ->
+                    viewModel.replaceSettings(next)
+                    Toast.makeText(context, "Customization applied", Toast.LENGTH_SHORT).show()
+                },
+                onSaveDrawerWallpaperUri = viewModel::saveDrawerWallpaperFile,
                 onOpenHiddenApps = { activeOverlay = ActiveOverlay.HIDDEN_VAULT },
                 onOpenWallpaperCustomizer = {
                     activeOverlay = ActiveOverlay.NONE
+                    customizationSheetTab = 2
                     showCustomizationSheet = true
                 },
-                onOpenCityPicker = { showCityPicker = true },
-                onRequestLocationPermission = {
-                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                onOpenWidgetsCustomizer = {
+                    activeOverlay = ActiveOverlay.NONE
+                    customizationSheetTab = 1
+                    showCustomizationSheet = true
                 },
+                onRefreshWeather = { viewModel.refreshWeatherIfEnabled(force = true) },
                 onRequestDefaultLauncher = {
                     defaultLauncherIntentLauncher.launch(
                         SystemLauncherUtils.createRequestDefaultHomeIntent(context)
@@ -373,7 +378,6 @@ private fun AetherLauncherRoot(
             )
         }
 
-        // Hidden Apps Biometric/PIN Vault Overlay
         AnimatedVisibility(
             visible = activeOverlay == ActiveOverlay.HIDDEN_VAULT,
             enter = fadeIn(tween(animDuration)),
@@ -393,7 +397,6 @@ private fun AetherLauncherRoot(
             )
         }
 
-        // Screen-dim fallback when accessibility lock is unavailable
         if (showDimSleepOverlay) {
             BackHandler { showDimSleepOverlay = false }
             Box(
@@ -412,10 +415,10 @@ private fun AetherLauncherRoot(
         }
     }
 
-    // Long-press Home Customization Sheet
     if (showCustomizationSheet) {
         CustomizationSheet(
             settings = settings,
+            initialTab = customizationSheetTab,
             availableWidgets = availableWidgets,
             onLoadWidgets = viewModel::loadAvailableWidgets,
             onAddAndroidWidget = viewModel::startAddAndroidWidget,
@@ -429,7 +432,6 @@ private fun AetherLauncherRoot(
         )
     }
 
-    // Long-press App Context Menu
     contextMenuTarget?.let { (app, placement) ->
         AppContextMenuDialog(
             app = app,
@@ -473,34 +475,26 @@ private fun AetherLauncherRoot(
         )
     }
 
-    // Weather City Picker
-    if (showCityPicker) {
-        CityPickerDialog(
-            currentCity = settings.weatherCityName,
-            isAutoLocation = settings.weatherAutoLocation,
-            searchResults = citySearchResults,
-            isSearching = isCitySearching,
-            onSearchCity = viewModel::searchCities,
-            onSelectCity = viewModel::selectManualCity,
-            onUseAutoLocation = {
-                if (viewModel.weatherRepository.hasLocationPermission()) {
-                    viewModel.enableAutoWeatherLocation(true)
-                } else {
-                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                }
+    if (showWeatherDialog) {
+        NetrokonaWeatherDialog(
+            weather = weatherState,
+            onRefresh = { viewModel.refreshWeatherIfEnabled(force = true) },
+            onOpenWeatherSettings = {
+                showWeatherDialog = false
+                initialSettingsSection = SettingsSection.WEATHER
+                activeOverlay = ActiveOverlay.SETTINGS
             },
-            onDismiss = { showCityPicker = false }
+            onDismiss = { showWeatherDialog = false }
         )
     }
 
-    // Double Tap to Sleep Accessibility Explanation Dialog
     if (showAccessibilityExplanation) {
         AlertDialog(
             onDismissRequest = { showAccessibilityExplanation = false },
-            title = { Text("Enable Double Tap to Sleep") },
+            title = { Text("Enable AETHER Accessibility") },
             text = {
                 Text(
-                    "To lock your screen when you double-tap an empty area on the home screen, Android requires enabling the AETHER Screen Lock accessibility service.\n\nAETHER never collects keystrokes, never reads screen text, and only performs the system screen-lock action when you double-tap empty space."
+                    "To lock your screen or open Recent Apps via launcher gestures, Android requires enabling the AETHER Screen Lock accessibility service.\n\nAETHER never collects keystrokes, never reads screen text, and only runs the system action when you trigger your configured gesture."
                 )
             },
             confirmButton = {

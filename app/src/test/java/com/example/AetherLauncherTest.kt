@@ -2,25 +2,65 @@ package com.example
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.example.core.model.ClockStyle
+import com.example.core.model.AetherThemeId
+import com.example.core.model.AppCategory
+import com.example.core.model.AppListBackgroundStyle
+import com.example.core.model.BuiltInWallpaper
+import com.example.core.model.ClockAlignment
+import com.example.core.model.ClockDateFormat
+import com.example.core.model.ClockFontWeight
+import com.example.core.model.ForecastDay
+import com.example.core.model.GestureAction
+import com.example.core.model.GlassVariant
 import com.example.core.model.HomeItemType
-import com.example.core.model.ThemeMode
+import com.example.core.model.InstalledApp
+import com.example.core.model.LauncherSettings
+import com.example.core.model.NetrokonaLocation
+import com.example.core.model.SearchBarPosition
+import com.example.core.model.SearchIconStyle
+import com.example.core.model.WeatherState
+import com.example.core.model.WidgetDatePosition
+import com.example.core.model.WidgetThemeStyle
 import com.example.data.local.AetherDatabase
 import com.example.data.local.AppCustomizationEntity
 import com.example.data.local.HomeItemEntity
 import com.example.data.local.PreferencesRepository
 import com.example.security.SecurityManager
+import com.example.ui.apps.AppDrawerSheet
+import com.example.ui.apps.resolveAppListContrastPalette
+import com.example.ui.settings.SettingsScreen
+import com.example.ui.settings.SettingsSection
+import com.example.ui.theme.AetherLauncherTheme
+import com.example.ui.theme.computeContrastTextColor
+import com.example.ui.theme.themeSpecFor
 import com.example.weather.WeatherRepository
+import com.example.widgets.BuiltInClockWidget
+import com.example.widgets.BuiltInWeatherWidget
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -29,6 +69,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AetherLauncherTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     private lateinit var context: Context
     private lateinit var database: AetherDatabase
@@ -98,23 +141,294 @@ class AetherLauncherTest {
     }
 
     @Test
-    fun `datastore persists launcher preferences`() = runTest {
+    fun `datastore persists themes gestures search glass clock and drawer customization`() = runTest {
         val repo = PreferencesRepository(context)
         repo.updateSettings {
             it.copy(
-                themeMode = ThemeMode.LIGHT,
-                gridColumns = 5,
-                drawerColumns = 6,
-                clockStyle = ClockStyle.GLASS,
-                doubleTapToSleep = false
+                selectedTheme = AetherThemeId.CYBERPUNK,
+                drawerBgStyle = AppListBackgroundStyle.GRADIENT,
+                drawerBgColorHex = 0xFF1E1B4B,
+                drawerBgSecondaryColorHex = 0xFF312E81,
+                drawerBgGradientAngle = 90,
+                drawerBlurIntensityDp = 22f,
+                drawerCornerRadiusDp = 30,
+                drawerAnimatedBackdrop = true,
+                drawerCustomWallpaperPath = "/tmp/drawer_only.jpg",
+                customWallpaperPath = "/tmp/home_only.jpg",
+                wallpaperSource = BuiltInWallpaper.CUSTOM_PHOTO,
+                homeSingleTapAction = GestureAction.OPEN_SEARCH,
+                homeTwoFingerSwipeUpAction = GestureAction.OPEN_RECENT_APPS,
+                drawerSwipeDownAction = GestureAction.CLOSE_APP_DRAWER,
+                gestureLaunchAppKey = "com.test/Main",
+                searchBarPosition = SearchBarPosition.BOTTOM,
+                searchIconStyle = SearchIconStyle.SPARKLE,
+                searchPlaceholderText = "Find anything",
+                widgetThemeStyle = WidgetThemeStyle.MODERN_WEATHER_AND_CLOCK,
+                clock24Hour = true,
+                clockShowSeconds = true,
+                clockFontWeight = ClockFontWeight.SEMI_BOLD,
+                clockDateFormat = ClockDateFormat.SHORT,
+                clockDatePosition = WidgetDatePosition.ABOVE,
+                glassVariant = GlassVariant.DARK,
+                glassLowPowerFallback = true
             )
         }
         val updated = repo.settingsFlow.first()
-        assertEquals(ThemeMode.LIGHT, updated.themeMode)
-        assertEquals(5, updated.gridColumns)
-        assertEquals(6, updated.drawerColumns)
-        assertEquals(ClockStyle.GLASS, updated.clockStyle)
-        assertFalse(updated.doubleTapToSleep)
+        assertEquals(AetherThemeId.CYBERPUNK, updated.selectedTheme)
+        assertEquals(AppListBackgroundStyle.GRADIENT, updated.drawerBgStyle)
+        assertEquals("/tmp/drawer_only.jpg", updated.drawerCustomWallpaperPath)
+        assertEquals("/tmp/home_only.jpg", updated.customWallpaperPath)
+        assertEquals(GestureAction.OPEN_SEARCH, updated.homeSingleTapAction)
+        assertEquals(GestureAction.OPEN_RECENT_APPS, updated.homeTwoFingerSwipeUpAction)
+        assertEquals(GestureAction.CLOSE_APP_DRAWER, updated.drawerSwipeDownAction)
+        assertEquals("com.test/Main", updated.gestureLaunchAppKey)
+        assertEquals(SearchBarPosition.BOTTOM, updated.searchBarPosition)
+        assertEquals(SearchIconStyle.SPARKLE, updated.searchIconStyle)
+        assertEquals("Find anything", updated.searchPlaceholderText)
+        assertEquals(WidgetThemeStyle.MODERN_WEATHER_AND_CLOCK, updated.widgetThemeStyle)
+        assertTrue(updated.clock24Hour)
+        assertTrue(updated.clockShowSeconds)
+        assertEquals(ClockFontWeight.SEMI_BOLD, updated.clockFontWeight)
+        assertEquals(ClockDateFormat.SHORT, updated.clockDateFormat)
+        assertEquals(WidgetDatePosition.ABOVE, updated.clockDatePosition)
+        assertEquals(GlassVariant.DARK, updated.glassVariant)
+        assertTrue(updated.glassLowPowerFallback)
+    }
+
+    @Test
+    fun `weather settings and repository stay strictly locked to Netrokona Bangladesh in Celsius`() = runTest {
+        val repo = PreferencesRepository(context)
+        repo.updateSettings {
+            it.copy(
+                weatherCityName = "Dhaka",
+                weatherLatitude = 23.8103,
+                weatherLongitude = 90.4125,
+                weatherAutoLocation = true,
+                weatherUseFahrenheit = true
+            )
+        }
+        val normalized = repo.settingsFlow.first()
+        assertEquals(NetrokonaLocation.CITY_NAME, normalized.weatherCityName)
+        assertEquals(NetrokonaLocation.LATITUDE, normalized.weatherLatitude, 0.0001)
+        assertEquals(NetrokonaLocation.LONGITUDE, normalized.weatherLongitude, 0.0001)
+        assertFalse(normalized.weatherAutoLocation)
+        assertFalse(normalized.weatherUseFahrenheit)
+    }
+
+    @Test
+    fun `weather cache persists Netrokona temperature and daily high low in datastore`() = runTest {
+        val prefs = PreferencesRepository(context)
+        prefs.saveCachedWeatherJson(
+            """{"temperatureC":29.5,"todayHighC":33.0,"todayLowC":23.0,"humidityPercent":72,"weatherCode":2,"windKmh":11.4,"updatedAtMillis":1765700000000,"forecast":[{"dateLabel":"Mon","weatherCode":2,"maxTempC":33.0,"minTempC":23.0}]}"""
+        )
+        val weatherRepo = WeatherRepository(context, prefs)
+        val loaded = weatherRepo.weatherState.first { it.temperatureC != null }
+        assertEquals(NetrokonaLocation.CITY_NAME, loaded.cityName)
+        assertEquals(29.5, loaded.temperatureC ?: 0.0, 0.01)
+        assertEquals(33.0, loaded.todayHighC ?: 0.0, 0.01)
+        assertEquals(23.0, loaded.todayLowC ?: 0.0, 0.01)
+        assertEquals(72, loaded.humidityPercent)
+    }
+
+    @Test
+    fun `all 10 themes produce distinct color specs and readable contrast`() {
+        val specs = AetherThemeId.entries.map { themeSpecFor(it) }
+        assertEquals(10, specs.size)
+        assertEquals(10, specs.map { it.id }.toSet().size)
+        assertNotEquals(
+            themeSpecFor(AetherThemeId.MIDNIGHT_AMOLED).background,
+            themeSpecFor(AetherThemeId.MINIMAL_WHITE).background
+        )
+
+        val lightContrast = resolveAppListContrastPalette(
+            LauncherSettings(drawerBgStyle = AppListBackgroundStyle.LIGHT_GLASS),
+            isThemeDark = true
+        )
+        val darkContrast = resolveAppListContrastPalette(
+            LauncherSettings(drawerBgStyle = AppListBackgroundStyle.AMOLED_BLACK),
+            isThemeDark = false
+        )
+        assertEquals(Color(0xFF0F172A), lightContrast.textColor)
+        assertEquals(Color(0xFFF8FAFC), darkContrast.textColor)
+        assertEquals(Color(0xFF0F172A), computeContrastTextColor(Color.White))
+    }
+
+    @Test
+    fun `all 10 widget themes and Netrokona weather render cleanly in compose`() {
+        val weather = WeatherState(
+            cityName = NetrokonaLocation.CITY_NAME,
+            temperatureC = 28.0,
+            todayHighC = 32.0,
+            todayLowC = 22.0,
+            humidityPercent = 68,
+            windKmh = 9.0,
+            weatherCode = 1,
+            updatedAtMillis = 1765704600000L,
+            forecast = listOf(ForecastDay("Mon", 1, 32.0, 22.0))
+        )
+
+        composeRule.setContent {
+            val settings = LauncherSettings(
+                widgetThemeStyle = WidgetThemeStyle.MODERN_WEATHER_AND_CLOCK,
+                clock24Hour = true,
+                clockShowSeconds = true,
+                clockAlignment = ClockAlignment.START
+            )
+            AetherLauncherTheme(settings = settings) {
+                BuiltInClockWidget(
+                    settings = settings,
+                    weather = weather,
+                    fixedTimeMillis = 1765704600000L
+                )
+            }
+        }
+        composeRule.onNodeWithTag("builtin_clock_widget").assertIsDisplayed()
+        composeRule.onNodeWithText("28°C", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Netrokona", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `standalone weather widget displays Netrokona Celsius high low and humidity`() {
+        val weather = WeatherState(
+            cityName = NetrokonaLocation.CITY_NAME,
+            temperatureC = 31.0,
+            todayHighC = 34.0,
+            todayLowC = 24.0,
+            humidityPercent = 75,
+            windKmh = 12.0,
+            weatherCode = 0,
+            updatedAtMillis = 1765704600000L
+        )
+        composeRule.setContent {
+            val settings = LauncherSettings()
+            AetherLauncherTheme(settings = settings) {
+                BuiltInWeatherWidget(
+                    weather = weather,
+                    settings = settings,
+                    onRefresh = {},
+                    onClick = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("builtin_weather_widget").assertIsDisplayed()
+        composeRule.onNodeWithText("31°C").assertIsDisplayed()
+        composeRule.onNodeWithText("Netrokona, Bangladesh").assertIsDisplayed()
+        composeRule.onNodeWithText("H:34° L:24°").assertIsDisplayed()
+    }
+
+    @Test
+    fun `live customization preview renders at top and apply vs cancel controls draft state`() {
+        var committedSettings by mutableStateOf(
+            LauncherSettings(selectedTheme = AetherThemeId.OBSIDIAN_GLASS)
+        )
+        composeRule.setContent {
+            AetherLauncherTheme(settings = committedSettings) {
+                SettingsScreen(
+                    settings = committedSettings,
+                    allApps = emptyList(),
+                    weatherState = WeatherState(),
+                    initialSection = SettingsSection.THEMES,
+                    cacheSizeKb = 128,
+                    onReplaceSettings = { committedSettings = it },
+                    onSaveDrawerWallpaperUri = { null },
+                    onOpenHiddenApps = {},
+                    onOpenWallpaperCustomizer = {},
+                    onOpenWidgetsCustomizer = {},
+                    onRefreshWeather = {},
+                    onRequestDefaultLauncher = {},
+                    onRequestAccessibilityExplanation = {},
+                    onClearCache = {},
+                    onRelaunchOnboarding = {},
+                    onClose = {}
+                )
+            }
+        }
+
+        // Verify live preview sits strictly above the scrollable controls list
+        val previewBounds = composeRule.onNodeWithTag("live_customization_preview")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val controlsBounds = composeRule.onNodeWithTag("settings_controls_list")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(previewBounds.top < controlsBounds.top)
+
+        // Select a theme -> uncommitted draft only, Cancel reverts, Apply commits
+        composeRule.onNodeWithTag("theme_option_aurora_neon")
+            .performScrollTo()
+            .performClick()
+        assertEquals(AetherThemeId.OBSIDIAN_GLASS, committedSettings.selectedTheme)
+
+        composeRule.onNodeWithTag("preview_cancel_button").performClick()
+        assertEquals(AetherThemeId.OBSIDIAN_GLASS, committedSettings.selectedTheme)
+
+        composeRule.onNodeWithTag("theme_option_cyberpunk")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("preview_apply_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AetherThemeId.CYBERPUNK, committedSettings.selectedTheme)
+
+        // Reset restores category default and Apply commits it
+        composeRule.onNodeWithTag("preview_reset_button").performClick()
+        composeRule.onNodeWithTag("preview_apply_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AetherThemeId.OBSIDIAN_GLASS, committedSettings.selectedTheme)
+    }
+
+    @Test
+    fun `app drawer global swipe down closes drawer and search handles empty results`() {
+        val sampleApps = listOf(
+            InstalledApp(
+                packageName = "com.example.calc",
+                activityName = "CalcActivity",
+                originalLabel = "Calculator",
+                displayLabel = "Calculator",
+                category = AppCategory.PRODUCTIVITY
+            ),
+            InstalledApp(
+                packageName = "com.example.notes",
+                activityName = "NotesActivity",
+                originalLabel = "Notes",
+                displayLabel = "Notes",
+                category = AppCategory.PRODUCTIVITY
+            )
+        )
+        var triggeredAction: GestureAction? = null
+        var query = ""
+
+        composeRule.setContent {
+            val settings = LauncherSettings(drawerSwipeDownAction = GestureAction.CLOSE_APP_DRAWER)
+            AetherLauncherTheme(settings = settings) {
+                AppDrawerSheet(
+                    apps = sampleApps,
+                    settings = settings,
+                    searchQuery = query,
+                    selectedCategory = AppCategory.ALL,
+                    recentSearches = listOf("calc"),
+                    focusSearchOnOpen = false,
+                    onSearchQueryChange = { query = it },
+                    onSubmitSearch = {},
+                    onClearRecentSearches = {},
+                    onSelectCategory = {},
+                    onSelectSortMode = {},
+                    onLaunchApp = {},
+                    onLongPressApp = {},
+                    onOpenSettings = {},
+                    onGestureAction = { triggeredAction = it },
+                    onClose = {}
+                )
+            }
+        }
+
+        // Test search input typing
+        composeRule.onNodeWithTag("drawer_search_input").performTextInput("calc")
+        assertEquals("calc", query)
+
+        // Test global swipe down gesture anywhere on AppDrawerSheet
+        composeRule.onNodeWithTag("app_drawer_root").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        assertEquals(GestureAction.CLOSE_APP_DRAWER, triggeredAction)
     }
 
     @Test

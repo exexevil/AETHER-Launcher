@@ -69,8 +69,10 @@ data class ForecastDay(
 @Immutable
 data class WeatherState(
     val isLoading: Boolean = false,
-    val cityName: String = "San Francisco",
+    val cityName: String = NetrokonaLocation.CITY_NAME,
     val temperatureC: Double? = null,
+    val todayHighC: Double? = null,
+    val todayLowC: Double? = null,
     val weatherCode: Int = 0,
     val humidityPercent: Int? = null,
     val windKmh: Double? = null,

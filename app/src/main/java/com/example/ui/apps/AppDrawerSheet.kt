@@ -1,9 +1,24 @@
 package com.example.ui.apps
 
+import android.graphics.BitmapFactory
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -31,22 +47,17 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,26 +66,238 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.core.model.AppCategory
+import com.example.core.model.AppListBackgroundStyle
 import com.example.core.model.DrawerSortMode
+import com.example.core.model.GestureAction
 import com.example.core.model.InstalledApp
 import com.example.core.model.LauncherSettings
+import com.example.core.model.SearchBarPosition
 import com.example.ui.components.AppIconTile
 import com.example.ui.theme.LocalAetherTokens
 import com.example.ui.theme.PlusJakartaSansFontFamily
+import com.example.ui.theme.computeContrastMutedTextColor
+import com.example.ui.theme.computeContrastTextColor
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
+
+data class AppListContrastPalette(
+    val textColor: Color,
+    val mutedTextColor: Color,
+    val chipBg: Color
+)
+
+fun resolveAppListContrastPalette(settings: LauncherSettings, isThemeDark: Boolean): AppListContrastPalette {
+    val effectiveLuminanceColor = when (settings.drawerBgStyle) {
+        AppListBackgroundStyle.LIGHT_GLASS -> Color(0xFFF1F5F9)
+        AppListBackgroundStyle.AMOLED_BLACK,
+        AppListBackgroundStyle.DARK_GLASS,
+        AppListBackgroundStyle.CUSTOM_WALLPAPER -> Color(0xFF0A0D14)
+        AppListBackgroundStyle.SOLID_COLOR,
+        AppListBackgroundStyle.TRANSPARENT -> {
+            if (settings.drawerBgDim >= 0.45f) Color(0xFF0A0D14) else Color(settings.drawerBgColorHex)
+        }
+        AppListBackgroundStyle.GRADIENT -> Color(settings.drawerBgColorHex)
+        AppListBackgroundStyle.FROSTED_GLASS -> {
+            if (settings.drawerUseSystemTheme && !isThemeDark) Color(0xFFF4F7FC) else Color(0xFF10131C)
+        }
+    }
+    val text = computeContrastTextColor(effectiveLuminanceColor)
+    val muted = computeContrastMutedTextColor(effectiveLuminanceColor)
+    val chipBg = if (text == Color(0xFF0F172A)) Color(0x140F172A) else Color(0x26FFFFFF)
+    return AppListContrastPalette(text, muted, chipBg)
+}
+
+@Composable
+fun AppListBackgroundLayer(
+    settings: LauncherSettings,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalAetherTokens.current
+    val cornerRadius = settings.drawerCornerRadiusDp.coerceIn(0, 36).dp
+    val shape = RoundedCornerShape(cornerRadius)
+    val transparencyAlpha = settings.drawerBackgroundAlpha.coerceIn(0.08f, 0.98f)
+    val opacity = settings.drawerBgOpacity.coerceIn(0.15f, 1.0f)
+
+    val blurActive = settings.drawerBlurIntensityDp >= 2f &&
+        !settings.glassLowPowerFallback &&
+        !settings.reducedMotion &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    val animShift = if (settings.drawerAnimatedBackdrop && settings.animationsEnabled && !settings.reducedMotion) {
+        val transition = rememberInfiniteTransition(label = "drawer_backdrop_anim")
+        val shift by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 7000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "shift"
+        )
+        shift
+    } else {
+        0f
+    }
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .alpha(opacity)
+    ) {
+        val backdropMod = Modifier
+            .matchParentSize()
+            .then(
+                if (blurActive) {
+                    Modifier.blur((settings.drawerBlurIntensityDp * 0.42f).coerceIn(1f, 14f).dp)
+                } else {
+                    Modifier
+                }
+            )
+
+        when (settings.drawerBgStyle) {
+            AppListBackgroundStyle.SOLID_COLOR -> {
+                Box(modifier = backdropMod.background(Color(settings.drawerBgColorHex).copy(alpha = transparencyAlpha)))
+            }
+            AppListBackgroundStyle.TRANSPARENT -> {
+                val subtleAlpha = (transparencyAlpha * 0.42f).coerceIn(0.06f, 0.55f)
+                Box(modifier = backdropMod.background(Color(settings.drawerBgColorHex).copy(alpha = subtleAlpha)))
+            }
+            AppListBackgroundStyle.FROSTED_GLASS -> {
+                val tint = if (settings.drawerUseSystemTheme && !tokens.isDark) {
+                    Color(0xFFF1F5F9)
+                } else {
+                    tokens.glassSurface
+                }
+                Box(modifier = backdropMod.background(tint.copy(alpha = transparencyAlpha)))
+            }
+            AppListBackgroundStyle.DARK_GLASS -> {
+                Box(
+                    modifier = backdropMod.background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF141824).copy(alpha = transparencyAlpha),
+                                Color(0xFF090C14).copy(alpha = (transparencyAlpha + 0.08f).coerceAtMost(0.98f))
+                            )
+                        )
+                    )
+                )
+            }
+            AppListBackgroundStyle.LIGHT_GLASS -> {
+                Box(
+                    modifier = backdropMod.background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFFF8FAFC).copy(alpha = transparencyAlpha),
+                                Color(0xFFE2E8F0).copy(alpha = (transparencyAlpha + 0.05f).coerceAtMost(0.98f))
+                            )
+                        )
+                    )
+                )
+            }
+            AppListBackgroundStyle.GRADIENT -> {
+                val c1 = Color(settings.drawerBgColorHex).copy(alpha = transparencyAlpha)
+                val c2 = Color(settings.drawerBgSecondaryColorHex).copy(alpha = transparencyAlpha)
+                val angleRad = Math.toRadians((settings.drawerBgGradientAngle + animShift * 28f).toDouble())
+                val dx = cos(angleRad).toFloat()
+                val dy = sin(angleRad).toFloat()
+                Box(
+                    modifier = backdropMod.background(
+                        Brush.linearGradient(
+                            colors = listOf(c1, c2),
+                            start = Offset(0f, 0f),
+                            end = Offset(750f * (dx + 1f), 900f * (dy + 1f))
+                        )
+                    )
+                )
+            }
+            AppListBackgroundStyle.AMOLED_BLACK -> {
+                Box(modifier = backdropMod.background(Color.Black.copy(alpha = transparencyAlpha.coerceAtLeast(0.88f))))
+            }
+            AppListBackgroundStyle.CUSTOM_WALLPAPER -> {
+                val bmp = remember(settings.drawerCustomWallpaperPath) {
+                    settings.drawerCustomWallpaperPath?.let { path ->
+                        runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                    }
+                }
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = backdropMod
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_wallpaper_aurora_glass_1797232582867),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = backdropMod
+                    )
+                }
+            }
+        }
+
+        if (settings.drawerAnimatedBackdrop && settings.drawerBgStyle != AppListBackgroundStyle.GRADIENT) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                tokens.accent.copy(alpha = 0.05f + 0.06f * animShift),
+                                Color.Transparent,
+                                tokens.secondaryAccent.copy(alpha = 0.04f + 0.05f * (1f - animShift))
+                            )
+                        )
+                    )
+            )
+        }
+
+        if (settings.drawerBgDim > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = settings.drawerBgDim.coerceIn(0f, 0.78f)))
+            )
+        }
+
+        if (settings.drawerGlassEffect) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .border(
+                        width = 1.dp,
+                        color = tokens.glassBorder.copy(alpha = (tokens.glassBorderOpacity * 0.9f).coerceIn(0.08f, 0.7f)),
+                        shape = shape
+                    )
+            )
+        }
+    }
+}
 
 @Composable
 fun AppDrawerSheet(
@@ -92,13 +315,20 @@ fun AppDrawerSheet(
     onLaunchApp: (InstalledApp) -> Unit,
     onLongPressApp: (InstalledApp) -> Unit,
     onOpenSettings: () -> Unit,
+    onGestureAction: (GestureAction) -> Unit,
     onClose: () -> Unit
 ) {
     BackHandler { onClose() }
 
     val tokens = LocalAetherTokens.current
+    val density = LocalDensity.current
     val gridState = rememberLazyGridState()
     val focusRequester = remember { FocusRequester() }
+    val palette = remember(settings, tokens.isDark) {
+        resolveAppListContrastPalette(settings, tokens.isDark)
+    }
+    val textColor = palette.textColor
+    val mutedTextColor = palette.mutedTextColor
 
     LaunchedEffect(focusSearchOnOpen) {
         if (focusSearchOnOpen) {
@@ -106,150 +336,160 @@ fun AppDrawerSheet(
         }
     }
 
-    val isDarkSurface = if (settings.drawerUseSystemTheme) tokens.isDark else true
-    val drawerBackdrop = if (isDarkSurface) {
-        Color(0xFF10131C).copy(alpha = settings.drawerBackgroundAlpha.coerceIn(0.35f, 0.96f))
-    } else {
-        Color(0xFFF5F7FC).copy(alpha = settings.drawerBackgroundAlpha.coerceIn(0.45f, 0.96f))
-    }
-    val textColor = if (isDarkSurface) Color.White else Color(0xFF0F172A)
-    val mutedTextColor = textColor.copy(alpha = 0.68f)
+    val drawerShape = RoundedCornerShape(settings.drawerCornerRadiusDp.coerceIn(0, 36).dp)
+    val swipeDownThresholdPx = with(density) { 80.dp.toPx() }
+    val midScrollForceSwipePx = with(density) { 125.dp.toPx() }
+    val horizontalSwipePx = with(density) { 90.dp.toPx() }
+    val verticalUpThresholdPx = with(density) { 85.dp.toPx() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(drawerBackdrop)
-            .statusBarsPadding()
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .imePadding()
+            .clip(drawerShape)
+            .testTag("app_drawer_root")
+            // Global App List gestures (Swipe Down anywhere works independently of scroll position!)
+            .pointerInput(
+                settings.drawerSwipeDownAction,
+                settings.drawerSwipeUpAction,
+                settings.drawerSwipeLeftAction,
+                settings.drawerSwipeRightAction
+            ) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val tracker = VelocityTracker()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var lastPos = down.position
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            val velocity = tracker.calculateVelocity()
+                            val atTopOfGrid = gridState.firstVisibleItemIndex == 0 &&
+                                gridState.firstVisibleItemScrollOffset == 0
+                            val isVertical = abs(totalDy) > abs(totalDx) * 1.2f
+                            when {
+                                isVertical && totalDy > 0f && (
+                                    (atTopOfGrid && totalDy > swipeDownThresholdPx) ||
+                                        (totalDy > midScrollForceSwipePx && velocity.y > 750f) ||
+                                        totalDy > midScrollForceSwipePx * 1.45f
+                                    ) -> {
+                                    onGestureAction(settings.drawerSwipeDownAction)
+                                }
+                                isVertical && totalDy < -verticalUpThresholdPx && !gridState.canScrollForward -> {
+                                    onGestureAction(settings.drawerSwipeUpAction)
+                                }
+                                !isVertical && totalDx < -horizontalSwipePx -> {
+                                    onGestureAction(settings.drawerSwipeLeftAction)
+                                }
+                                !isVertical && totalDx > horizontalSwipePx -> {
+                                    onGestureAction(settings.drawerSwipeRightAction)
+                                }
+                            }
+                            break
+                        }
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        totalDx += change.position.x - lastPos.x
+                        totalDy += change.position.y - lastPos.y
+                        lastPos = change.position
+                    }
+                }
+            }
+            .pointerInput(settings.drawerDoubleTapAction, settings.drawerLongPressAction) {
+                detectTapGestures(
+                    onDoubleTap = { onGestureAction(settings.drawerDoubleTapAction) },
+                    onLongPress = { onGestureAction(settings.drawerLongPressAction) }
+                )
+            }
     ) {
+        // Dedicated App List Background Layer (independent of Home wallpaper)
+        AppListBackgroundLayer(
+            settings = settings,
+            modifier = Modifier.matchParentSize()
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .imePadding()
                 .padding(horizontal = 16.dp)
         ) {
-            Spacer(Modifier.height(10.dp))
-
-            // Frosted Search Pill (matches reference visual aesthetic)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Surface(
-                    color = if (isDarkSurface) Color(0xCC272A34) else Color(0xFFE2E8F0),
-                    shape = RoundedCornerShape(28.dp),
+            val renderSearchRow: @Composable () -> Unit = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .border(1.dp, tokens.glassBorder, RoundedCornerShape(28.dp))
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Box(modifier = Modifier.weight(1f)) {
+                        LauncherSearchBar(
+                            settings = settings,
+                            query = searchQuery,
+                            focusRequester = focusRequester,
+                            onQueryChange = onSearchQueryChange,
+                            onSubmitSearch = {
+                                onSubmitSearch(searchQuery)
+                                apps.firstOrNull()?.let(onLaunchApp)
+                            }
+                        )
+                    }
+
+                    Spacer(Modifier.width(8.dp))
+
+                    IconButton(
+                        onClick = onOpenSettings,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(palette.chipBg)
+                            .testTag("drawer_settings_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search apps",
-                            tint = textColor.copy(alpha = 0.85f),
-                            modifier = Modifier.size(22.dp)
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Launcher Settings",
+                            tint = textColor
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = "Search apps…",
-                                    fontFamily = PlusJakartaSansFontFamily,
-                                    fontSize = 15.sp,
-                                    color = mutedTextColor
-                                )
-                            }
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = onSearchQueryChange,
-                                singleLine = true,
-                                cursorBrush = SolidColor(tokens.accent),
-                                textStyle = TextStyle(
-                                    fontFamily = PlusJakartaSansFontFamily,
-                                    fontSize = 15.sp,
-                                    color = textColor
-                                ),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(
-                                    onSearch = {
-                                        onSubmitSearch(searchQuery)
-                                        apps.firstOrNull()?.let(onLaunchApp)
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(focusRequester)
-                                    .testTag("drawer_search_input")
-                            )
-                        }
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onSearchQueryChange("") },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("clear_search_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear search",
-                                    tint = mutedTextColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
                     }
-                }
 
-                Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(4.dp))
 
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(if (isDarkSurface) Color(0x99272A34) else Color(0xFFE2E8F0))
-                        .testTag("drawer_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Launcher Settings",
-                        tint = textColor
-                    )
-                }
-
-                Spacer(Modifier.width(4.dp))
-
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(if (isDarkSurface) Color(0x99272A34) else Color(0xFFE2E8F0))
-                        .testTag("drawer_close_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close App Drawer",
-                        tint = textColor
-                    )
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(palette.chipBg)
+                            .testTag("drawer_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close App Drawer",
+                            tint = textColor
+                        )
+                    }
                 }
             }
 
-            // Recent searches when searching
-            if (searchQuery.isEmpty() && recentSearches.isNotEmpty() && focusSearchOnOpen) {
-                Spacer(Modifier.height(8.dp))
+            if (settings.searchBarPosition != SearchBarPosition.BOTTOM) {
+                renderSearchRow()
+            } else {
+                Spacer(Modifier.height(6.dp))
+            }
+
+            // Recent searches
+            val animateSearch = settings.searchAnimationEnabled && settings.animationsEnabled && !settings.reducedMotion
+            AnimatedVisibility(
+                visible = searchQuery.isEmpty() && recentSearches.isNotEmpty(),
+                enter = if (animateSearch) fadeIn() else fadeIn(tween(0)),
+                exit = if (animateSearch) fadeOut() else fadeOut(tween(0))
+            ) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(bottom = 6.dp)
                 ) {
                     items(recentSearches) { recent ->
                         SuggestionChip(
@@ -272,12 +512,11 @@ fun AppDrawerSheet(
                             modifier = Modifier
                                 .clickable(onClick = onClearRecentSearches)
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("clear_recent_searches_button")
                         )
                     }
                 }
             }
-
-            Spacer(Modifier.height(10.dp))
 
             // Sort & Categories Strip
             if (searchQuery.isEmpty()) {
@@ -317,7 +556,7 @@ fun AppDrawerSheet(
                 Spacer(Modifier.height(6.dp))
             }
 
-            // Grid or Empty State
+            // Content Area: Empty State, Styled Search Results, or App Grid
             if (apps.isEmpty()) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -342,6 +581,74 @@ fun AppDrawerSheet(
                         )
                     }
                 }
+            } else if (searchQuery.isNotBlank()) {
+                // Customized Search Results List
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(settings.searchResultSpacingDp.coerceIn(4, 24).dp),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("drawer_search_results_list")
+                ) {
+                    items(apps, key = { it.componentKey }) { app ->
+                        val resultCardColor = tokens.cardSurface.copy(
+                            alpha = settings.searchResultBgAlpha.coerceIn(0f, 0.92f)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(resultCardColor)
+                                .border(1.dp, tokens.glassBorder.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                .clickable {
+                                    onSubmitSearch(searchQuery)
+                                    onLaunchApp(app)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            AppIconTile(
+                                app = app,
+                                iconSize = settings.searchResultIconSizeDp.coerceIn(32, 68).dp,
+                                labelSizeSp = 12,
+                                showLabel = false,
+                                iconShape = settings.iconShape,
+                                reducedMotion = settings.reducedMotion,
+                                labelColor = textColor,
+                                onClick = {
+                                    onSubmitSearch(searchQuery)
+                                    onLaunchApp(app)
+                                },
+                                onLongClick = { onLongPressApp(app) }
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = app.displayLabel,
+                                    fontFamily = PlusJakartaSansFontFamily,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = app.category.label,
+                                    fontFamily = PlusJakartaSansFontFamily,
+                                    fontSize = 12.sp,
+                                    color = mutedTextColor,
+                                    maxLines = 1
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = mutedTextColor
+                            )
+                        }
+                    }
+                }
             } else {
                 Box(modifier = Modifier.weight(1f)) {
                     LazyVerticalGrid(
@@ -361,16 +668,12 @@ fun AppDrawerSheet(
                                 iconShape = settings.iconShape,
                                 reducedMotion = settings.reducedMotion,
                                 labelColor = textColor,
-                                onClick = {
-                                    if (searchQuery.isNotBlank()) onSubmitSearch(searchQuery)
-                                    onLaunchApp(app)
-                                },
+                                onClick = { onLaunchApp(app) },
                                 onLongClick = { onLongPressApp(app) }
                             )
                         }
                     }
 
-                    // Minimal sleek scroll thumb indicator matching Screenshot 2
                     val scrollFraction by remember {
                         derivedStateOf {
                             val total = gridState.layoutInfo.totalItemsCount
@@ -391,10 +694,14 @@ fun AppDrawerSheet(
                                 .width(3.dp)
                                 .height(46.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.55f))
+                                .background(textColor.copy(alpha = 0.55f))
                         )
                     }
                 }
+            }
+
+            if (settings.searchBarPosition == SearchBarPosition.BOTTOM) {
+                renderSearchRow()
             }
         }
     }

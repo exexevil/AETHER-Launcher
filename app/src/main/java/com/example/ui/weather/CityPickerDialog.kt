@@ -1,6 +1,7 @@
 package com.example.ui.weather
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,114 +11,157 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.core.model.CitySearchResult
+import com.example.core.model.NetrokonaLocation
+import com.example.core.model.WeatherState
 import com.example.ui.theme.LocalAetherTokens
+import com.example.ui.theme.SpaceGroteskFontFamily
+import com.example.weather.WeatherRepository
+import com.example.widgets.weatherCodeToIcon
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
 
+/**
+ * Displays detailed live/cached Open-Meteo weather exclusively for Netrokona, Bangladesh.
+ */
 @Composable
-fun CityPickerDialog(
-    currentCity: String,
-    isAutoLocation: Boolean,
-    searchResults: List<CitySearchResult>,
-    isSearching: Boolean,
-    onSearchCity: (String) -> Unit,
-    onSelectCity: (CitySearchResult) -> Unit,
-    onUseAutoLocation: () -> Unit,
+fun NetrokonaWeatherDialog(
+    weather: WeatherState,
+    onRefresh: () -> Unit,
+    onOpenWeatherSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val tokens = LocalAetherTokens.current
-    var query by remember { mutableStateOf("") }
+    val updatedLabel = if (weather.updatedAtMillis > 0L) {
+        SimpleDateFormat("EEE, HH:mm", Locale.getDefault()).format(Date(weather.updatedAtMillis))
+    } else {
+        "Not fetched yet"
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Weather Location") },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = tokens.accent)
+                Spacer(Modifier.width(8.dp))
+                Text(NetrokonaLocation.CITY_NAME, fontFamily = SpaceGroteskFontFamily)
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(tokens.cardSurface)
+                        .border(1.dp, tokens.glassBorder, RoundedCornerShape(16.dp))
+                        .padding(14.dp)
+                ) {
+                    Column {
+                        Text(
+                            text = weather.temperatureC?.let { "${it.roundToInt()}°C" } ?: "--°C",
+                            fontFamily = SpaceGroteskFontFamily,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (weather.temperatureC != null) {
+                                WeatherRepository.weatherConditionLabel(weather.weatherCode)
+                            } else {
+                                weather.errorMessage ?: "Unavailable"
+                            },
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (weather.todayHighC != null && weather.todayLowC != null) {
+                            Text(
+                                text = "Today: ${weather.todayHighC.roundToInt()}°C / ${weather.todayLowC.roundToInt()}°C",
+                                fontSize = 12.sp,
+                                color = tokens.accent
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = weatherCodeToIcon(weather.weatherCode),
+                        contentDescription = null,
+                        tint = tokens.accent,
+                        modifier = Modifier.size(42.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.WaterDrop, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Humidity: ${weather.humidityPercent?.let { "$it%" } ?: "--"}", fontSize = 13.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Air, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Wind: ${weather.windKmh?.let { "${it.roundToInt()} km/h" } ?: "--"}", fontSize = 13.sp)
+                    }
+                }
+
+                if (weather.forecast.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    weather.forecast.take(4).forEach { day ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(day.dateLabel, fontSize = 13.sp, modifier = Modifier.width(64.dp))
+                            Icon(weatherCodeToIcon(day.weatherCode), contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                            Text("${day.maxTempC.roundToInt()}° / ${day.minTempC.roundToInt()}°C", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+
                 Text(
-                    text = if (isAutoLocation) "Current: Automatic ($currentCity)" else "Current: $currentCity",
-                    fontSize = 13.sp,
+                    text = "Updated: $updatedLabel${if (weather.isStale) " (Cached)" else ""}",
+                    fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Refresh Netrokona Weather")
+                }
                 OutlinedButton(
                     onClick = {
-                        onUseAutoLocation()
                         onDismiss()
+                        onOpenWeatherSettings()
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Use Device Location (Optional)")
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        label = { Text("Search city") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = { onSearchCity(query) }, enabled = query.trim().length >= 2) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search")
-                    }
-                }
-
-                if (isSearching) {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally).size(24.dp))
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.height(180.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(searchResults) { city ->
-                            Surface(
-                                color = tokens.cardSurface,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        onSelectCity(city)
-                                        onDismiss()
-                                    }
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(city.name, fontWeight = FontWeight.SemiBold)
-                                    val sub = listOfNotNull(city.admin1, city.country.takeIf { it.isNotBlank() }).joinToString(", ")
-                                    if (sub.isNotEmpty()) {
-                                        Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    Text("Customize Weather Widget")
                 }
             }
         },
