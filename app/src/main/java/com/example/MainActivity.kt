@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -138,7 +139,8 @@ private fun AetherLauncherRoot(
     viewModel: LauncherViewModel,
     homePressTick: Long
 ) {
-    val activity = androidx.compose.ui.platform.LocalContext.current as MainActivity
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val activity = LocalActivity.current as? MainActivity
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val allApps by viewModel.allApps.collectAsStateWithLifecycle()
     val drawerApps by viewModel.filteredDrawerApps.collectAsStateWithLifecycle()
@@ -198,7 +200,7 @@ private fun AetherLauncherRoot(
         viewModel.effects.collect { effect ->
             when (effect) {
                 is LauncherEffect.ShowMessage -> {
-                    Toast.makeText(activity, effect.message, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
                 }
                 LauncherEffect.RequestLockAccessibilityExplanation -> {
                     showAccessibilityExplanation = true
@@ -229,7 +231,7 @@ private fun AetherLauncherRoot(
                     widgetBindLauncher.launch(intent)
                 }
                 is LauncherEffect.LaunchWidgetConfigure -> {
-                    activity.launchWidgetConfigure(effect.appWidgetId)
+                    activity?.launchWidgetConfigure(effect.appWidgetId)
                 }
                 LauncherEffect.ShowScreenOffDimFallback -> {
                     showDimSleepOverlay = true
@@ -244,7 +246,7 @@ private fun AetherLauncherRoot(
             onUpdateSettings = viewModel::updateSettings,
             onRequestDefaultLauncher = {
                 defaultLauncherIntentLauncher.launch(
-                    SystemLauncherUtils.createRequestDefaultHomeIntent(activity)
+                    SystemLauncherUtils.createRequestDefaultHomeIntent(context)
                 )
             },
             onComplete = {
@@ -358,7 +360,7 @@ private fun AetherLauncherRoot(
                 },
                 onRequestDefaultLauncher = {
                     defaultLauncherIntentLauncher.launch(
-                        SystemLauncherUtils.createRequestDefaultHomeIntent(activity)
+                        SystemLauncherUtils.createRequestDefaultHomeIntent(context)
                     )
                 },
                 onRequestAccessibilityExplanation = { showAccessibilityExplanation = true },
@@ -504,7 +506,7 @@ private fun AetherLauncherRoot(
             confirmButton = {
                 Button(onClick = {
                     showAccessibilityExplanation = false
-                    AetherLockAccessibilityService.openAccessibilitySettings(activity)
+                    AetherLockAccessibilityService.openAccessibilitySettings(context)
                 }) {
                     Text("Open Accessibility Settings")
                 }

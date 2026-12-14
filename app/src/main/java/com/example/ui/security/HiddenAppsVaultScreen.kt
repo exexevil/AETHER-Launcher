@@ -1,6 +1,7 @@
 package com.example.ui.security
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,7 +84,7 @@ fun HiddenAppsVaultScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val activity = context as? FragmentActivity
+    val activity = LocalActivity.current as? FragmentActivity
     val tokens = LocalAetherTokens.current
     val biometricSupported = remember(context) { securityManager.isBiometricAvailable(context) }
     val requiresLock = settings.hiddenAppsPinEnabled && securityManager.hasPinConfigured()
