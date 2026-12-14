@@ -29,13 +29,26 @@ jobs:
 
       - name: Accept Android SDK Licenses & Install Required Packages
         run: |
-          echo "ANDROID_HOME=${ANDROID_HOME}"
-          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}"
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platform-tools"
-          sdkmanager --install "platforms;android-36"
-          sdkmanager --install "platforms;android-36.1"
-          sdkmanager --install "build-tools;36.0.0"
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "Using Android SDK at: ${SDK_DIR}"
+          set +o pipefail
+          yes | sdkmanager --sdk_root="${SDK_DIR}" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+          sdkmanager --sdk_root="${SDK_DIR}" --install "platform-tools"
+          sdkmanager --sdk_root="${SDK_DIR}" --install "platforms;android-36"
+          sdkmanager --sdk_root="${SDK_DIR}" --install "platforms;android-36.1"
+          sdkmanager --sdk_root="${SDK_DIR}" --install "build-tools;36.0.0"
+          sdkmanager --sdk_root="${SDK_DIR}" --list_installed
+
+      - name: Cache Robolectric Maven Artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: robolectric-m2-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-m2-
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -58,17 +71,17 @@ jobs:
             fi
           fi
 
-      - name: Grant Execute Permission to Gradlew
-        run: chmod +x gradlew
+      - name: Prepare Gradle Wrapper
+        run: |
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+          java -version
 
       - name: Validate Gradle Configuration
-        run: ./gradlew --no-daemon --stacktrace help
+        run: ./gradlew --no-daemon --no-configuration-cache --console=plain --stacktrace help
 
-      - name: Run Unit & Robolectric Tests
-        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
-
-      - name: Build Debug APK
-        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+      - name: Run Unit & Robolectric Tests and Build Debug APK
+        run: ./gradlew --no-daemon --no-configuration-cache --console=plain --stacktrace :app:testDebugUnitTest :app:assembleDebug
 
       - name: Verify APK Output Exists
         run: |
@@ -78,6 +91,17 @@ jobs:
             exit 1
           fi
           ls -lh "$APK_PATH"
+
+      - name: Upload Build & Test Reports on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-reports
+          path: |
+            app/build/reports/
+            build/reports/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload AETHER Launcher APK Artifact
         uses: actions/upload-artifact@v4

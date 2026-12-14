@@ -850,7 +850,7 @@ private fun HomeDock(
                             }
                         )
                 ) {
-                    if (app != null && placement != null) {
+                    if (placement != null && app != null) {
                         AppIconTile(
                             app = app,
                             iconSize = settings.homeIconSizeDp.dp,

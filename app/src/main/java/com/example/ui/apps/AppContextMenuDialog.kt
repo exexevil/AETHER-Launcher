@@ -21,8 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Image
@@ -144,11 +144,11 @@ fun AppContextMenuDialog(
                 onAppInfo()
             }
             if (homePlacement == null) {
-                ContextActionRow(Icons.Rounded.AddToHomeScreen, "Add to Home Screen") {
+                ContextActionRow(Icons.AutoMirrored.Rounded.AddToHomeScreen, "Add to Home Screen") {
                     onDismiss()
                     onAddToHome()
                 }
-                ContextActionRow(Icons.Rounded.AddToHomeScreen, "Pin to Dock") {
+                ContextActionRow(Icons.AutoMirrored.Rounded.AddToHomeScreen, "Pin to Dock") {
                     onDismiss()
                     onAddToDock()
                 }
