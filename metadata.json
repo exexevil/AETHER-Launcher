@@ -1,0 +1,6 @@
+{
+  "name": "AETHER Launcher",
+  "description": "Your Space. Your Style. Your Control. A fast, customizable native Android home launcher with real widgets, gesture controls, app drawer, and biometric hidden apps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

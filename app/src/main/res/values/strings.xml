@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">AETHER Launcher</string>
+    <string name="app_tagline">Your Space. Your Style. Your Control.</string>
+    <string name="accessibility_service_label">AETHER Screen Lock</string>
+    <string name="accessibility_service_description">Used exclusively to lock the screen when you double-tap an empty area on the AETHER home screen. AETHER never reads screen content or keystrokes.</string>
+    <string name="search_apps_hint">Search apps…</string>
+    <string name="hidden_apps_title">Hidden Apps</string>
+    <string name="set_default_launcher">Set as Default Launcher</string>
+</resources>
