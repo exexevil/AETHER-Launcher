@@ -63,7 +63,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -71,13 +74,15 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -87,6 +92,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.apps.AppRepository
 import com.example.core.model.AppCategory
 import com.example.core.model.AppListBackgroundStyle
 import com.example.core.model.DrawerSortMode
@@ -99,6 +105,8 @@ import com.example.ui.theme.LocalAetherTokens
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.computeContrastMutedTextColor
 import com.example.ui.theme.computeContrastTextColor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -142,7 +150,8 @@ fun AppListBackgroundLayer(
     val transparencyAlpha = settings.drawerBackgroundAlpha.coerceIn(0.08f, 0.98f)
     val opacity = settings.drawerBgOpacity.coerceIn(0.15f, 1.0f)
 
-    val blurActive = settings.drawerBlurIntensityDp >= 2f &&
+    val blurActive = settings.drawerBgStyle == AppListBackgroundStyle.CUSTOM_WALLPAPER &&
+        settings.drawerBlurIntensityDp >= 2f &&
         !settings.glassLowPowerFallback &&
         !settings.reducedMotion &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -168,15 +177,12 @@ fun AppListBackgroundLayer(
             .clip(shape)
             .alpha(opacity)
     ) {
-        val backdropMod = Modifier
-            .matchParentSize()
-            .then(
-                if (blurActive) {
-                    Modifier.blur((settings.drawerBlurIntensityDp * 0.42f).coerceIn(1f, 14f).dp)
-                } else {
-                    Modifier
-                }
-            )
+        val backdropMod = Modifier.matchParentSize()
+        val wallpaperBlurMod = if (blurActive) {
+            backdropMod.blur((settings.drawerBlurIntensityDp * 0.42f).coerceIn(1f, 14f).dp)
+        } else {
+            backdropMod
+        }
 
         when (settings.drawerBgStyle) {
             AppListBackgroundStyle.SOLID_COLOR -> {
@@ -238,24 +244,27 @@ fun AppListBackgroundLayer(
                 Box(modifier = backdropMod.background(Color.Black.copy(alpha = transparencyAlpha.coerceAtLeast(0.88f))))
             }
             AppListBackgroundStyle.CUSTOM_WALLPAPER -> {
-                val bmp = remember(settings.drawerCustomWallpaperPath) {
-                    settings.drawerCustomWallpaperPath?.let { path ->
-                        runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                val bmp by produceState<ImageBitmap?>(initialValue = null, settings.drawerCustomWallpaperPath) {
+                    val path = settings.drawerCustomWallpaperPath
+                    value = if (path != null) {
+                        withContext(Dispatchers.IO) { AppRepository.decodeSampledImageBitmap(path, 1440) }
+                    } else {
+                        null
                     }
                 }
                 if (bmp != null) {
                     Image(
-                        bitmap = bmp,
+                        bitmap = bmp!!,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = backdropMod
+                        modifier = wallpaperBlurMod
                     )
                 } else {
                     Image(
                         painter = painterResource(id = R.drawable.img_wallpaper_aurora_glass_1797232582867),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = backdropMod
+                        modifier = wallpaperBlurMod
                     )
                 }
             }
@@ -307,18 +316,20 @@ fun AppDrawerSheet(
     selectedCategory: AppCategory,
     recentSearches: List<String>,
     focusSearchOnOpen: Boolean,
+    isContextMenuOpen: Boolean = false,
     onSearchQueryChange: (String) -> Unit,
     onSubmitSearch: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
     onSelectCategory: (AppCategory) -> Unit,
     onSelectSortMode: (DrawerSortMode) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
-    onLongPressApp: (InstalledApp) -> Unit,
+    onLongPressApp: (InstalledApp) -> Unit = {},
+    onLongPressAppWithBounds: ((InstalledApp, Rect?) -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onGestureAction: (GestureAction) -> Unit,
     onClose: () -> Unit
 ) {
-    BackHandler { onClose() }
+    BackHandler(enabled = !isContextMenuOpen) { onClose() }
 
     val tokens = LocalAetherTokens.current
     val density = LocalDensity.current
@@ -349,11 +360,13 @@ fun AppDrawerSheet(
             .testTag("app_drawer_root")
             // Global App List gestures (Swipe Down anywhere works independently of scroll position!)
             .pointerInput(
+                isContextMenuOpen,
                 settings.drawerSwipeDownAction,
                 settings.drawerSwipeUpAction,
                 settings.drawerSwipeLeftAction,
                 settings.drawerSwipeRightAction
             ) {
+                if (isContextMenuOpen) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val tracker = VelocityTracker()
@@ -396,7 +409,8 @@ fun AppDrawerSheet(
                     }
                 }
             }
-            .pointerInput(settings.drawerDoubleTapAction, settings.drawerLongPressAction) {
+            .pointerInput(isContextMenuOpen, settings.drawerDoubleTapAction, settings.drawerLongPressAction) {
+                if (isContextMenuOpen) return@pointerInput
                 detectTapGestures(
                     onDoubleTap = { onGestureAction(settings.drawerDoubleTapAction) },
                     onLongPress = { onGestureAction(settings.drawerLongPressAction) }
@@ -616,11 +630,19 @@ fun AppDrawerSheet(
                                 iconShape = settings.iconShape,
                                 reducedMotion = settings.reducedMotion,
                                 labelColor = textColor,
+                                itemPaddingDp = 0,
                                 onClick = {
                                     onSubmitSearch(searchQuery)
                                     onLaunchApp(app)
                                 },
-                                onLongClick = { onLongPressApp(app) }
+                                onLongClick = { onLongPressApp(app) },
+                                onLongClickWithBounds = { rect ->
+                                    if (onLongPressAppWithBounds != null) {
+                                        onLongPressAppWithBounds(app, rect)
+                                    } else {
+                                        onLongPressApp(app)
+                                    }
+                                }
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -650,14 +672,17 @@ fun AppDrawerSheet(
                     }
                 }
             } else {
+                var trackHeightPx by remember { mutableFloatStateOf(0f) }
                 Box(modifier = Modifier.weight(1f)) {
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(settings.drawerColumns.coerceIn(3, 6)),
                         contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp, end = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
+                        verticalArrangement = Arrangement.spacedBy(settings.drawerVerticalSpacingDp.coerceIn(2, 36).dp),
+                        horizontalArrangement = Arrangement.spacedBy(settings.drawerHorizontalSpacingDp.coerceIn(2, 24).dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("drawer_apps_grid")
                     ) {
                         items(apps, key = { it.componentKey }) { app ->
                             AppIconTile(
@@ -668,8 +693,17 @@ fun AppDrawerSheet(
                                 iconShape = settings.iconShape,
                                 reducedMotion = settings.reducedMotion,
                                 labelColor = textColor,
+                                itemHeightDp = settings.drawerItemHeightDp,
+                                itemPaddingDp = settings.drawerItemPaddingDp,
                                 onClick = { onLaunchApp(app) },
-                                onLongClick = { onLongPressApp(app) }
+                                onLongClick = { onLongPressApp(app) },
+                                onLongClickWithBounds = { rect ->
+                                    if (onLongPressAppWithBounds != null) {
+                                        onLongPressAppWithBounds(app, rect)
+                                    } else {
+                                        onLongPressApp(app)
+                                    }
+                                }
                             )
                         }
                     }
@@ -678,19 +712,22 @@ fun AppDrawerSheet(
                         derivedStateOf {
                             val total = gridState.layoutInfo.totalItemsCount
                             if (total <= 0) 0f
-                            else (gridState.firstVisibleItemIndex.toFloat() / total.toFloat()).coerceIn(0f, 0.9f)
+                            else (gridState.firstVisibleItemIndex.toFloat() / total.toFloat()).coerceIn(0f, 1f)
                         }
                     }
+                    val thumbHeightPx = with(density) { 46.dp.toPx() }
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .fillMaxHeight()
                             .width(4.dp)
                             .padding(vertical = 16.dp)
+                            .onSizeChanged { trackHeightPx = it.height.toFloat() }
                     ) {
+                        val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
                         Box(
                             modifier = Modifier
-                                .offset { IntOffset(0, (scrollFraction * 520f).roundToInt()) }
+                                .offset { IntOffset(0, (scrollFraction * travelPx).roundToInt()) }
                                 .width(3.dp)
                                 .height(46.dp)
                                 .clip(CircleShape)

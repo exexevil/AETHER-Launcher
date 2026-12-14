@@ -17,6 +17,8 @@ import android.os.Build
 import android.os.Process
 import android.os.UserHandle
 import android.provider.Settings
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.example.core.model.AppCategory
 import com.example.core.model.InstalledApp
 import com.example.data.local.AetherDao
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -43,7 +46,9 @@ class AppRepository(
     private val packageManager: PackageManager = context.packageManager
 
     private val iconCache = ConcurrentHashMap<String, Bitmap>()
+    private val imageBitmapCache = ConcurrentHashMap<String, ImageBitmap>()
     private val customIconCache = ConcurrentHashMap<String, Bitmap>()
+    private val customImageBitmapCache = ConcurrentHashMap<String, ImageBitmap>()
     private val rawAppsFlow = MutableStateFlow<List<RawAppEntry>>(emptyList())
     private val _isInitialLoadDone = MutableStateFlow(false)
     val isInitialLoadDone: StateFlow<Boolean> = _isInitialLoadDone.asStateFlow()
@@ -54,7 +59,8 @@ class AppRepository(
         val originalLabel: String,
         val firstInstallTime: Long,
         val category: AppCategory,
-        val iconBitmap: Bitmap?
+        val iconBitmap: Bitmap?,
+        val iconImageBitmap: ImageBitmap?
     ) {
         val componentKey: String get() = "$packageName/$activityName"
     }
@@ -68,6 +74,11 @@ class AppRepository(
             val custom = customMap[raw.componentKey]
             val customBitmap = custom?.customIconPath?.let { path ->
                 loadCustomBitmapCached(raw.componentKey, path)
+            }
+            val customImage = if (customBitmap != null) {
+                customImageBitmapCache.getOrPut(raw.componentKey) { customBitmap.asImageBitmap() }
+            } else {
+                null
             }
             InstalledApp(
                 packageName = raw.packageName,
@@ -83,16 +94,24 @@ class AppRepository(
                 firstInstallTime = raw.firstInstallTime,
                 customOrder = custom?.customOrder ?: 0,
                 category = raw.category,
-                iconBitmap = customBitmap ?: raw.iconBitmap
+                iconBitmap = customBitmap ?: raw.iconBitmap,
+                iconImageBitmap = customImage ?: raw.iconImageBitmap
             )
         }
-    }
+    }.flowOn(Dispatchers.IO)
 
     private val launcherCallback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             scope.launch {
-                iconCache.keys.filter { it.startsWith("$packageName/") }.forEach { iconCache.remove(it) }
-                customIconCache.keys.filter { it.startsWith("$packageName/") }.forEach { customIconCache.remove(it) }
+                val prefix = "$packageName/"
+                iconCache.keys.filter { it.startsWith(prefix) }.forEach {
+                    iconCache.remove(it)
+                    imageBitmapCache.remove(it)
+                }
+                customIconCache.keys.filter { it.startsWith(prefix) }.forEach {
+                    customIconCache.remove(it)
+                    customImageBitmapCache.remove(it)
+                }
                 dao.deleteHomeItemsByPackage(packageName)
                 dao.deleteCustomizationsByPackage(packageName)
                 refreshInstalledApps()
@@ -105,7 +124,11 @@ class AppRepository(
 
         override fun onPackageChanged(packageName: String, user: UserHandle) {
             scope.launch {
-                iconCache.keys.filter { it.startsWith("$packageName/") }.forEach { iconCache.remove(it) }
+                val prefix = "$packageName/"
+                iconCache.keys.filter { it.startsWith(prefix) }.forEach {
+                    iconCache.remove(it)
+                    imageBitmapCache.remove(it)
+                }
                 refreshInstalledApps()
             }
         }
@@ -142,8 +165,16 @@ class AppRepository(
                 val key = "$pkg/$act"
                 val bitmap = iconCache[key] ?: runCatching {
                     val drawable = info.getBadgedIcon(0)
-                    drawableToBitmap(drawable, 144).also { iconCache[key] = it }
+                    drawableToBitmap(drawable, 144).also {
+                        iconCache[key] = it
+                        imageBitmapCache[key] = it.asImageBitmap()
+                    }
                 }.getOrNull()
+                val imageBitmap = if (bitmap != null) {
+                    imageBitmapCache.getOrPut(key) { bitmap.asImageBitmap() }
+                } else {
+                    null
+                }
 
                 val installTime = runCatching {
                     packageManager.getPackageInfo(pkg, 0).firstInstallTime
@@ -155,7 +186,8 @@ class AppRepository(
                     originalLabel = info.label?.toString() ?: pkg,
                     firstInstallTime = installTime,
                     category = resolveCategory(info.applicationInfo, pkg),
-                    iconBitmap = bitmap
+                    iconBitmap = bitmap,
+                    iconImageBitmap = imageBitmap
                 )
             }
             .sortedBy { it.originalLabel.lowercase() }
@@ -279,6 +311,7 @@ class AppRepository(
         if (!saved) return@withContext false
 
         customIconCache.remove(app.componentKey)
+        customImageBitmapCache.remove(app.componentKey)
         val current = dao.getCustomization(app.componentKey) ?: AppCustomizationEntity(
             componentKey = app.componentKey,
             packageName = app.packageName
@@ -312,6 +345,7 @@ class AppRepository(
 
     suspend fun resetCustomIcon(app: InstalledApp) = withContext(Dispatchers.IO) {
         customIconCache.remove(app.componentKey)
+        customImageBitmapCache.remove(app.componentKey)
         val current = dao.getCustomization(app.componentKey) ?: return@withContext
         current.customIconPath?.let { path -> runCatching { File(path).delete() } }
         dao.upsertCustomization(
@@ -353,7 +387,9 @@ class AppRepository(
 
     fun clearIconCaches() {
         iconCache.clear()
+        imageBitmapCache.clear()
         customIconCache.clear()
+        customImageBitmapCache.clear()
         scope.launch { refreshInstalledApps() }
     }
 
@@ -422,5 +458,24 @@ class AppRepository(
         val newW = (source.width * ratio).toInt().coerceAtLeast(1)
         val newH = (source.height * ratio).toInt().coerceAtLeast(1)
         return Bitmap.createScaledBitmap(source, newW, newH, true)
+    }
+
+    companion object {
+        fun decodeSampledImageBitmap(path: String, maxDimPx: Int = 1600): ImageBitmap? {
+            return runCatching {
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, boundsOpts)
+                var sampleSize = 1
+                val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+                while (maxSide / sampleSize > maxDimPx) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeFile(path, decodeOpts)?.asImageBitmap()
+            }.getOrNull()
+        }
     }
 }

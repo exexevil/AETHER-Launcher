@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
@@ -128,6 +129,12 @@ private enum class ActiveOverlay {
     HIDDEN_VAULT
 }
 
+private data class ContextMenuTarget(
+    val app: InstalledApp,
+    val homePlacement: HomePlacement?,
+    val anchorRect: Rect?
+)
+
 @Composable
 private fun AetherLauncherRoot(
     viewModel: LauncherViewModel,
@@ -157,7 +164,7 @@ private fun AetherLauncherRoot(
     var showAccessibilityExplanation by remember { mutableStateOf(false) }
     var showDimSleepOverlay by remember { mutableStateOf(false) }
 
-    var contextMenuTarget by remember { mutableStateOf<Pair<InstalledApp, HomePlacement?>?>(null) }
+    var contextMenuTarget by remember { mutableStateOf<ContextMenuTarget?>(null) }
     var movingItem by remember { mutableStateOf<HomePlacement?>(null) }
     var editingWidget by remember { mutableStateOf<HomePlacement?>(null) }
 
@@ -166,6 +173,7 @@ private fun AetherLauncherRoot(
             isDrawerOpen = false
             showCustomizationSheet = false
             activeOverlay = ActiveOverlay.NONE
+            contextMenuTarget = null
             movingItem = null
             editingWidget = null
         }
@@ -261,6 +269,7 @@ private fun AetherLauncherRoot(
             widgetHostManager = viewModel.widgetHostManager,
             movingItem = movingItem,
             editingWidget = editingWidget,
+            isContextMenuOpen = contextMenuTarget != null,
             onStartMovingItem = { movingItem = it },
             onSelectWidgetToEdit = { editingWidget = it },
             onMoveItemToCell = viewModel::moveHomeItem,
@@ -268,7 +277,10 @@ private fun AetherLauncherRoot(
             onRemoveHomeItem = viewModel::removeHomeItem,
             onLaunchApp = viewModel::launchApp,
             onOpenAppMenu = { app, placement ->
-                contextMenuTarget = app to placement
+                contextMenuTarget = ContextMenuTarget(app, placement, null)
+            },
+            onOpenAppMenuWithBounds = { app, placement, rect ->
+                contextMenuTarget = ContextMenuTarget(app, placement, rect)
             },
             onOpenSearch = {
                 focusSearchOnOpen = true
@@ -309,6 +321,7 @@ private fun AetherLauncherRoot(
                 selectedCategory = selectedCategory,
                 recentSearches = recentSearches,
                 focusSearchOnOpen = focusSearchOnOpen,
+                isContextMenuOpen = contextMenuTarget != null,
                 onSearchQueryChange = viewModel::setDrawerSearchQuery,
                 onSubmitSearch = viewModel::submitDrawerSearch,
                 onClearRecentSearches = viewModel::clearRecentSearches,
@@ -321,7 +334,10 @@ private fun AetherLauncherRoot(
                     isDrawerOpen = false
                 },
                 onLongPressApp = { app ->
-                    contextMenuTarget = app to null
+                    contextMenuTarget = ContextMenuTarget(app, null, null)
+                },
+                onLongPressAppWithBounds = { app, rect ->
+                    contextMenuTarget = ContextMenuTarget(app, null, rect)
                 },
                 onOpenSettings = {
                     initialSettingsSection = null
@@ -413,6 +429,57 @@ private fun AetherLauncherRoot(
                 )
             }
         }
+        contextMenuTarget?.let { target ->
+            val app = target.app
+            val placement = target.homePlacement
+            val isFavoriteInDock = placements.any {
+                it.isDock && it.packageName == app.packageName && it.activityName == app.activityName
+            }
+            AppContextMenuDialog(
+                app = app,
+                homePlacement = placement,
+                anchorRect = target.anchorRect,
+                isFavoriteInDock = isFavoriteInDock,
+                reducedMotion = settings.reducedMotion,
+                iconShape = settings.iconShape,
+                onOpen = {
+                    viewModel.launchApp(app)
+                    isDrawerOpen = false
+                },
+                onAppInfo = { viewModel.appRepository.openAppInfo(app) },
+                onUninstall = { viewModel.appRepository.uninstallApp(app) },
+                onShare = { viewModel.appRepository.shareApp(app) },
+                onAddToHome = {
+                    viewModel.addAppToHome(app)
+                    isDrawerOpen = false
+                },
+                onAddToDock = {
+                    viewModel.addAppToDock(app)
+                    isDrawerOpen = false
+                },
+                onRemoveFromDock = { viewModel.removeAppFromDock(app) },
+                onMoveOnHome = {
+                    if (placement != null) {
+                        movingItem = placement
+                    }
+                },
+                onRemoveFromHome = {
+                    if (placement != null) {
+                        viewModel.removeHomeItem(placement)
+                    }
+                },
+                onHideApp = { viewModel.setAppHidden(app, true) },
+                onRenameApp = { newName -> viewModel.renameApp(app, newName) },
+                onSaveCustomIcon = { uri, scale, ox, oy ->
+                    viewModel.saveCustomAppIcon(app, uri, scale, ox, oy)
+                },
+                onUpdateCustomIconTransform = { scale, ox, oy ->
+                    viewModel.updateCustomAppIconTransform(app, scale, ox, oy)
+                },
+                onResetCustomIcon = { viewModel.resetCustomAppIcon(app) },
+                onDismiss = { contextMenuTarget = null }
+            )
+        }
     }
 
     if (showCustomizationSheet) {
@@ -429,49 +496,6 @@ private fun AetherLauncherRoot(
                 activeOverlay = ActiveOverlay.SETTINGS
             },
             onDismiss = { showCustomizationSheet = false }
-        )
-    }
-
-    contextMenuTarget?.let { (app, placement) ->
-        AppContextMenuDialog(
-            app = app,
-            homePlacement = placement,
-            iconShape = settings.iconShape,
-            onOpen = {
-                viewModel.launchApp(app)
-                isDrawerOpen = false
-            },
-            onAppInfo = { viewModel.appRepository.openAppInfo(app) },
-            onUninstall = { viewModel.appRepository.uninstallApp(app) },
-            onShare = { viewModel.appRepository.shareApp(app) },
-            onAddToHome = {
-                viewModel.addAppToHome(app)
-                isDrawerOpen = false
-            },
-            onAddToDock = {
-                viewModel.addAppToDock(app)
-                isDrawerOpen = false
-            },
-            onMoveOnHome = {
-                if (placement != null) {
-                    movingItem = placement
-                }
-            },
-            onRemoveFromHome = {
-                if (placement != null) {
-                    viewModel.removeHomeItem(placement)
-                }
-            },
-            onHideApp = { viewModel.setAppHidden(app, true) },
-            onRenameApp = { newName -> viewModel.renameApp(app, newName) },
-            onSaveCustomIcon = { uri, scale, ox, oy ->
-                viewModel.saveCustomAppIcon(app, uri, scale, ox, oy)
-            },
-            onUpdateCustomIconTransform = { scale, ox, oy ->
-                viewModel.updateCustomAppIconTransform(app, scale, ox, oy)
-            },
-            onResetCustomIcon = { viewModel.resetCustomAppIcon(app) },
-            onDismiss = { contextMenuTarget = null }
         )
     }
 

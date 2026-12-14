@@ -24,6 +24,7 @@ import com.example.security.SecurityManager
 import com.example.services.AetherLockAccessibilityService
 import com.example.weather.WeatherRepository
 import com.example.widgets.AetherWidgetHostManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -122,7 +124,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 compareBy<InstalledApp> { it.customOrder }.thenBy { it.displayLabel.lowercase() }
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _availableWidgets = MutableStateFlow<List<AvailableWidgetInfo>>(emptyList())
     val availableWidgets: StateFlow<List<AvailableWidgetInfo>> = _availableWidgets.asStateFlow()
@@ -280,6 +284,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val currentPrefs = settings.value
             val dockItems = dao.getAllHomeItemsOnce().filter { it.isDock }
+            val alreadyPinned = dockItems.any {
+                it.packageName == app.packageName && it.activityName == app.activityName
+            }
+            if (alreadyPinned) {
+                _effects.tryEmit(LauncherEffect.ShowMessage("${app.displayLabel} is already in favorites"))
+                return@launch
+            }
             val usedIndices = dockItems.map { it.dockIndex }.toSet()
             val freeIndex = (0 until currentPrefs.dockIconCount).firstOrNull { it !in usedIndices }
             if (freeIndex != null) {
@@ -295,9 +306,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         activityName = app.activityName
                     )
                 )
-                _effects.tryEmit(LauncherEffect.ShowMessage("${app.displayLabel} added to dock"))
+                _effects.tryEmit(LauncherEffect.ShowMessage("${app.displayLabel} added to favorites"))
             } else {
                 _effects.tryEmit(LauncherEffect.ShowMessage("Dock is full. Remove a dock icon first."))
+            }
+        }
+    }
+
+    fun removeAppFromDock(app: InstalledApp) {
+        viewModelScope.launch {
+            val matching = dao.getAllHomeItemsOnce().filter {
+                it.isDock && it.packageName == app.packageName && it.activityName == app.activityName
+            }
+            matching.forEach { dao.deleteHomeItemById(it.id) }
+            if (matching.isNotEmpty()) {
+                _effects.tryEmit(LauncherEffect.ShowMessage("${app.displayLabel} removed from favorites"))
             }
         }
     }

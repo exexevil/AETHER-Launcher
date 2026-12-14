@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,7 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.apps.AppRepository
 import com.example.core.model.BuiltInWallpaper
 import com.example.core.model.LauncherSettings
 import com.example.core.model.SearchBarPosition
@@ -80,6 +82,8 @@ import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.toComposeShape
 import com.example.widgets.BuiltInClockWidget
 import com.example.widgets.BuiltInWeatherWidget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
@@ -217,13 +221,16 @@ private fun PreviewWallpaperBackdrop(settings: LauncherSettings) {
             )
         }
         BuiltInWallpaper.CUSTOM_PHOTO -> {
-            val bmp = remember(settings.customWallpaperPath) {
-                settings.customWallpaperPath?.let { path ->
-                    runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+            val bmp by produceState<ImageBitmap?>(initialValue = null, settings.customWallpaperPath) {
+                val path = settings.customWallpaperPath
+                value = if (path != null) {
+                    withContext(Dispatchers.IO) { AppRepository.decodeSampledImageBitmap(path, 960) }
+                } else {
+                    null
                 }
             }
             if (bmp != null) {
-                Image(bitmap = bmp, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                Image(bitmap = bmp!!, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {
                 Image(
                     painter = painterResource(id = R.drawable.img_wallpaper_aurora_glass_1797232582867),
@@ -353,6 +360,12 @@ private fun AppListPreviewContent(settings: LauncherSettings) {
     val tokens = LocalAetherTokens.current
     val palette = resolveAppListContrastPalette(settings, tokens.isDark)
     val shape = settings.iconShape.toComposeShape()
+    val cols = settings.drawerColumns.coerceIn(3, 6)
+    val vSpacing = (settings.drawerVerticalSpacingDp * 0.55f).dp
+    val hSpacing = (settings.drawerHorizontalSpacingDp * 0.65f).dp
+    val itemPad = (settings.drawerItemPaddingDp * 0.55f).dp
+    val iconSize = (settings.drawerIconSizeDp * 0.48f).dp
+    val labelSize = (settings.drawerLabelSizeSp * 0.80f).sp
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Underlying home wallpaper behind drawer so transparency/blur shows realistically!
@@ -364,55 +377,104 @@ private fun AppListPreviewContent(settings: LauncherSettings) {
                 .padding(6.dp)
         )
         Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(14.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .testTag("app_list_live_spacing_preview")
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.chipBg)
-                    .padding(horizontal = 12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.mutedTextColor, modifier = Modifier.size(16.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.chipBg)
+                        .padding(horizontal = 10.dp)
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.mutedTextColor, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = settings.searchPlaceholderText.ifBlank { "Search apps…" },
+                        fontSize = 11.sp,
+                        color = palette.mutedTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(Modifier.width(8.dp))
-                Text(settings.searchPlaceholderText.ifBlank { "Search apps…" }, fontSize = 12.sp, color = palette.mutedTextColor)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.chipBg)
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "V:${settings.drawerVerticalSpacingDp}dp H:${settings.drawerHorizontalSpacingDp}dp",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textColor
+                    )
+                }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            val rowSamples = listOf(
+                listOf("Calculator", "Calendar", "Files", "Clock", "Notes", "Music").take(cols),
+                listOf("Camera", "Weather", "Browser", "Photos", "Mail", "Dialer").take(cols)
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(vSpacing),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                val sampleApps = listOf("Calculator", "Calendar", "Files", "Clock", "Notes").take(settings.drawerColumns.coerceIn(3, 6))
-                sampleApps.forEachIndexed { idx, label ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.weight(1f)
+                rowSamples.forEachIndexed { rowIdx, rowApps ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(hSpacing)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size((settings.drawerIconSizeDp * 0.6f).dp)
-                                .clip(shape)
-                                .background(
-                                    if (idx % 2 == 0) tokens.accent.copy(alpha = 0.85f) else tokens.secondaryAccent.copy(alpha = 0.85f)
-                                )
-                        ) {
-                            Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        }
-                        if (settings.showDrawerLabels) {
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                text = label,
-                                fontSize = (settings.drawerLabelSizeSp * 0.85f).sp,
-                                color = palette.textColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        rowApps.forEachIndexed { idx, label ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(
+                                        if (settings.drawerItemHeightDp > 0) {
+                                            Modifier.heightIn(min = (settings.drawerItemHeightDp * 0.48f).dp)
+                                        } else Modifier
+                                    )
+                                    .padding(itemPad)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(iconSize)
+                                        .clip(shape)
+                                        .background(
+                                            if ((idx + rowIdx) % 2 == 0) {
+                                                tokens.accent.copy(alpha = 0.85f)
+                                            } else {
+                                                tokens.secondaryAccent.copy(alpha = 0.85f)
+                                            }
+                                        )
+                                ) {
+                                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                }
+                                if (settings.showDrawerLabels) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = label,
+                                        fontSize = labelSize,
+                                        color = palette.textColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }

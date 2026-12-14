@@ -91,6 +91,10 @@ class PreferencesRepository(private val context: Context) {
         val DRAWER_ICON_SIZE = intPreferencesKey("drawer_icon_size")
         val DRAWER_LABEL_SIZE = intPreferencesKey("drawer_label_size")
         val SHOW_DRAWER_LABELS = booleanPreferencesKey("show_drawer_labels")
+        val DRAWER_V_SPACING_DP = intPreferencesKey("drawer_v_spacing_dp")
+        val DRAWER_H_SPACING_DP = intPreferencesKey("drawer_h_spacing_dp")
+        val DRAWER_ITEM_HEIGHT_DP = intPreferencesKey("drawer_item_height_dp")
+        val DRAWER_ITEM_PADDING_DP = intPreferencesKey("drawer_item_padding_dp")
         val DRAWER_SORT_MODE = stringPreferencesKey("drawer_sort_mode")
         val DRAWER_SHOW_CATEGORIES = booleanPreferencesKey("drawer_show_categories")
         val DRAWER_BG_ALPHA = floatPreferencesKey("drawer_bg_alpha")
@@ -308,9 +312,15 @@ class PreferencesRepository(private val context: Context) {
             dockBackgroundAlpha = (prefs[Keys.DOCK_BG_ALPHA] ?: 0.55f).coerceIn(0.05f, 0.95f),
 
             drawerColumns = (prefs[Keys.DRAWER_COLUMNS] ?: 4).coerceIn(3, 6),
-            drawerIconSizeDp = (prefs[Keys.DRAWER_ICON_SIZE] ?: 54).coerceIn(40, 74),
-            drawerLabelSizeSp = (prefs[Keys.DRAWER_LABEL_SIZE] ?: 12).coerceIn(10, 16),
+            drawerIconSizeDp = (prefs[Keys.DRAWER_ICON_SIZE] ?: 54).coerceIn(36, 76),
+            drawerLabelSizeSp = (prefs[Keys.DRAWER_LABEL_SIZE] ?: 12).coerceIn(10, 18),
             showDrawerLabels = prefs[Keys.SHOW_DRAWER_LABELS] ?: true,
+            drawerVerticalSpacingDp = (prefs[Keys.DRAWER_V_SPACING_DP] ?: 14).coerceIn(2, 36),
+            drawerHorizontalSpacingDp = (prefs[Keys.DRAWER_H_SPACING_DP] ?: 8).coerceIn(2, 24),
+            drawerItemHeightDp = (prefs[Keys.DRAWER_ITEM_HEIGHT_DP] ?: 0).let {
+                if (it <= 0) 0 else it.coerceIn(72, 140)
+            },
+            drawerItemPaddingDp = (prefs[Keys.DRAWER_ITEM_PADDING_DP] ?: 4).coerceIn(0, 16),
             drawerSortMode = enumOrDefault(prefs[Keys.DRAWER_SORT_MODE], DrawerSortMode.ALPHABETICAL),
             drawerShowCategories = prefs[Keys.DRAWER_SHOW_CATEGORIES] ?: true,
             drawerBackgroundAlpha = (prefs[Keys.DRAWER_BG_ALPHA] ?: 0.78f).coerceIn(0.05f, 0.98f),
@@ -471,6 +481,10 @@ class PreferencesRepository(private val context: Context) {
         prefs[Keys.DRAWER_ICON_SIZE] = next.drawerIconSizeDp
         prefs[Keys.DRAWER_LABEL_SIZE] = next.drawerLabelSizeSp
         prefs[Keys.SHOW_DRAWER_LABELS] = next.showDrawerLabels
+        prefs[Keys.DRAWER_V_SPACING_DP] = next.drawerVerticalSpacingDp
+        prefs[Keys.DRAWER_H_SPACING_DP] = next.drawerHorizontalSpacingDp
+        prefs[Keys.DRAWER_ITEM_HEIGHT_DP] = next.drawerItemHeightDp
+        prefs[Keys.DRAWER_ITEM_PADDING_DP] = next.drawerItemPaddingDp
         prefs[Keys.DRAWER_SORT_MODE] = next.drawerSortMode.name
         prefs[Keys.DRAWER_SHOW_CATEGORIES] = next.drawerShowCategories
         prefs[Keys.DRAWER_BG_ALPHA] = next.drawerBackgroundAlpha

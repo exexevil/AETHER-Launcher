@@ -5,16 +5,21 @@ import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.IntSize
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.model.AetherThemeId
@@ -28,6 +33,8 @@ import com.example.core.model.ForecastDay
 import com.example.core.model.GestureAction
 import com.example.core.model.GlassVariant
 import com.example.core.model.HomeItemType
+import com.example.core.model.HomePlacement
+import com.example.core.model.IconShapeOption
 import com.example.core.model.InstalledApp
 import com.example.core.model.LauncherSettings
 import com.example.core.model.NetrokonaLocation
@@ -41,10 +48,13 @@ import com.example.data.local.AppCustomizationEntity
 import com.example.data.local.HomeItemEntity
 import com.example.data.local.PreferencesRepository
 import com.example.security.SecurityManager
+import com.example.ui.apps.AppContextMenuDialog
 import com.example.ui.apps.AppDrawerSheet
+import com.example.ui.apps.computeFloatingMenuOffset
 import com.example.ui.apps.resolveAppListContrastPalette
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsSection
+import com.example.ui.settings.resetCategoryToDefault
 import com.example.ui.theme.AetherLauncherTheme
 import com.example.ui.theme.computeContrastTextColor
 import com.example.ui.theme.themeSpecFor
@@ -446,5 +456,250 @@ class AetherLauncherTest {
         assertEquals("Clear Sky", WeatherRepository.weatherConditionLabel(0))
         assertEquals("Rain", WeatherRepository.weatherConditionLabel(63))
         assertEquals("Thunderstorm", WeatherRepository.weatherConditionLabel(95))
+    }
+
+    @Test
+    fun `app list vertical horizontal spacing item height and padding persist with safe bounds`() = runTest {
+        val repo = PreferencesRepository(context)
+        repo.updateSettings {
+            it.copy(
+                drawerVerticalSpacingDp = 28,
+                drawerHorizontalSpacingDp = 16,
+                drawerItemHeightDp = 104,
+                drawerItemPaddingDp = 10
+            )
+        }
+        val saved = repo.settingsFlow.first()
+        assertEquals(28, saved.drawerVerticalSpacingDp)
+        assertEquals(16, saved.drawerHorizontalSpacingDp)
+        assertEquals(104, saved.drawerItemHeightDp)
+        assertEquals(10, saved.drawerItemPaddingDp)
+
+        // Verify extreme out-of-range bounds clamp cleanly
+        repo.updateSettings {
+            it.copy(
+                drawerVerticalSpacingDp = 999,
+                drawerHorizontalSpacingDp = -5,
+                drawerItemHeightDp = 40,
+                drawerItemPaddingDp = 80
+            )
+        }
+        val clamped = repo.settingsFlow.first()
+        assertEquals(36, clamped.drawerVerticalSpacingDp)
+        assertEquals(2, clamped.drawerHorizontalSpacingDp)
+        assertEquals(72, clamped.drawerItemHeightDp)
+        assertEquals(16, clamped.drawerItemPaddingDp)
+
+        // Non-positive values map to Auto (0)
+        repo.updateSettings { it.copy(drawerItemHeightDp = -5) }
+        assertEquals(0, repo.settingsFlow.first().drawerItemHeightDp)
+
+        val reset = resetCategoryToDefault(saved, SettingsSection.APP_LIST)
+        assertEquals(14, reset.drawerVerticalSpacingDp)
+        assertEquals(8, reset.drawerHorizontalSpacingDp)
+        assertEquals(0, reset.drawerItemHeightDp)
+        assertEquals(4, reset.drawerItemPaddingDp)
+    }
+
+    @Test
+    fun `app list layout and spacing settings update live spacing preview`() {
+        var committedSettings by mutableStateOf(LauncherSettings())
+        composeRule.setContent {
+            AetherLauncherTheme(settings = committedSettings) {
+                SettingsScreen(
+                    settings = committedSettings,
+                    allApps = emptyList(),
+                    weatherState = WeatherState(),
+                    initialSection = SettingsSection.APP_LIST,
+                    cacheSizeKb = 64,
+                    onReplaceSettings = { committedSettings = it },
+                    onSaveDrawerWallpaperUri = { null },
+                    onOpenHiddenApps = {},
+                    onOpenWallpaperCustomizer = {},
+                    onOpenWidgetsCustomizer = {},
+                    onRefreshWeather = {},
+                    onRequestDefaultLauncher = {},
+                    onRequestAccessibilityExplanation = {},
+                    onClearCache = {},
+                    onRelaunchOnboarding = {},
+                    onClose = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("app_list_live_spacing_preview").assertIsDisplayed()
+        composeRule.onNodeWithText("V:14dp H:8dp").assertIsDisplayed()
+        composeRule.onNodeWithText("Layout & Spacing").assertIsDisplayed()
+        composeRule.onNodeWithTag("slider_drawer_vertical_spacing")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(28f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("V:28dp H:8dp").assertIsDisplayed()
+
+        // Uncommitted draft changes apply cleanly when Apply is clicked
+        composeRule.onNodeWithTag("preview_apply_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(28, committedSettings.drawerVerticalSpacingDp)
+
+        // Reset restores defaults when Applied
+        composeRule.onNodeWithTag("preview_reset_button").performClick()
+        composeRule.onNodeWithTag("preview_apply_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(14, committedSettings.drawerVerticalSpacingDp)
+    }
+
+    @Test
+    fun `app drawer renders custom spacing and reports anchor bounds on long press`() {
+        val sampleApps = listOf(
+            InstalledApp(
+                packageName = "com.example.calc",
+                activityName = "CalcActivity",
+                originalLabel = "Calculator",
+                displayLabel = "Calculator",
+                category = AppCategory.PRODUCTIVITY
+            ),
+            InstalledApp(
+                packageName = "com.example.notes",
+                activityName = "NotesActivity",
+                originalLabel = "Notes",
+                displayLabel = "Notes",
+                category = AppCategory.PRODUCTIVITY
+            )
+        )
+        var longPressedBounds: Rect? = null
+        var longPressedApp: InstalledApp? = null
+
+        composeRule.setContent {
+            val settings = LauncherSettings(
+                drawerVerticalSpacingDp = 28,
+                drawerHorizontalSpacingDp = 16,
+                drawerItemHeightDp = 96,
+                drawerItemPaddingDp = 8
+            )
+            AetherLauncherTheme(settings = settings) {
+                AppDrawerSheet(
+                    apps = sampleApps,
+                    settings = settings,
+                    searchQuery = "",
+                    selectedCategory = AppCategory.ALL,
+                    recentSearches = emptyList(),
+                    focusSearchOnOpen = false,
+                    onSearchQueryChange = {},
+                    onSubmitSearch = {},
+                    onClearRecentSearches = {},
+                    onSelectCategory = {},
+                    onSelectSortMode = {},
+                    onLaunchApp = {},
+                    onLongPressAppWithBounds = { app, rect ->
+                        longPressedApp = app
+                        longPressedBounds = rect
+                    },
+                    onOpenSettings = {},
+                    onGestureAction = {},
+                    onClose = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("drawer_apps_grid").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_tile_com.example.calc").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        assertEquals("com.example.calc", longPressedApp?.packageName)
+        assertNotNull(longPressedBounds)
+        assertTrue((longPressedBounds?.width ?: 0f) > 0f)
+    }
+
+    @Test
+    fun `floating context menu offset flips near edges and clamps inside screen`() {
+        val container = IntSize(1080, 2400)
+        val menu = IntSize(700, 900)
+
+        // Top-left icon -> menu opens below icon and clamps inside left edge padding
+        val topLeftOffset = computeFloatingMenuOffset(
+            anchorRect = Rect(0f, 120f, 180f, 340f),
+            menuSize = menu,
+            containerSize = container,
+            safeTopPx = 80f,
+            safeBottomPx = 100f,
+            edgePaddingPx = 32f,
+            gapPx = 24f
+        )
+        assertEquals(32, topLeftOffset.x)
+        assertEquals(364, topLeftOffset.y)
+
+        // Bottom-right icon -> menu flips above icon and clamps inside right edge padding
+        val bottomRightOffset = computeFloatingMenuOffset(
+            anchorRect = Rect(900f, 1950f, 1080f, 2200f),
+            menuSize = menu,
+            containerSize = container,
+            safeTopPx = 80f,
+            safeBottomPx = 100f,
+            edgePaddingPx = 32f,
+            gapPx = 24f
+        )
+        assertTrue(bottomRightOffset.x <= container.width - menu.width - 32)
+        assertTrue(bottomRightOffset.y + menu.height <= 1950)
+        assertTrue(bottomRightOffset.y >= 80)
+    }
+
+    @Test
+    fun `floating glass context menu supports actions favorites toggle uninstall confirmation and scrim dismiss`() {
+        val sampleApp = InstalledApp(
+            packageName = "com.example.demo",
+            activityName = "DemoActivity",
+            originalLabel = "Demo App",
+            displayLabel = "Demo App"
+        )
+        var uninstallCalls = 0
+        var addFavoritesCalls = 0
+        var dismissCalls = 0
+
+        composeRule.setContent {
+            AetherLauncherTheme(settings = LauncherSettings(reducedMotion = true)) {
+                AppContextMenuDialog(
+                    app = sampleApp,
+                    homePlacement = null,
+                    anchorRect = Rect(120f, 240f, 280f, 420f),
+                    isFavoriteInDock = false,
+                    reducedMotion = true,
+                    iconShape = IconShapeOption.SQUIRCLE,
+                    onOpen = {},
+                    onAppInfo = {},
+                    onUninstall = { uninstallCalls++ },
+                    onShare = {},
+                    onAddToHome = {},
+                    onAddToDock = { addFavoritesCalls++ },
+                    onRemoveFromDock = {},
+                    onMoveOnHome = {},
+                    onRemoveFromHome = {},
+                    onHideApp = {},
+                    onRenameApp = {},
+                    onSaveCustomIcon = { _, _, _, _ -> },
+                    onUpdateCustomIconTransform = { _, _, _ -> },
+                    onResetCustomIcon = {},
+                    onDismiss = { dismissCalls++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("app_context_menu_panel").assertIsDisplayed()
+        composeRule.onNodeWithText("Demo App").assertIsDisplayed()
+        composeRule.onNodeWithText("com.example.demo").assertIsDisplayed()
+        composeRule.onNodeWithTag("ctx_action_add_favorites").performScrollTo().performClick()
+        assertEquals(1, addFavoritesCalls)
+
+        // Uninstall prompts for confirmation before invoking system uninstall
+        composeRule.onNodeWithTag("ctx_action_uninstall").performScrollTo().performClick()
+        composeRule.onNodeWithTag("cancel_uninstall_button").assertIsDisplayed().performClick()
+        assertEquals(0, uninstallCalls)
+
+        composeRule.onNodeWithTag("ctx_action_uninstall").performScrollTo().performClick()
+        composeRule.onNodeWithTag("confirm_uninstall_button").performClick()
+        assertEquals(1, uninstallCalls)
+
+        // Tapping outside scrim dismisses
+        composeRule.onNodeWithTag("context_menu_scrim").performClick()
+        assertTrue(dismissCalls >= 1)
     }
 }

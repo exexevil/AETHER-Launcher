@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
 
 enum class AppCategory(val label: String) {
     ALL("All"),
@@ -29,7 +30,8 @@ data class InstalledApp(
     val firstInstallTime: Long = 0L,
     val customOrder: Int = 0,
     val category: AppCategory = AppCategory.UTILITIES,
-    val iconBitmap: Bitmap? = null
+    val iconBitmap: Bitmap? = null,
+    val iconImageBitmap: ImageBitmap? = null
 ) {
     val componentKey: String get() = "$packageName/$activityName"
     val componentName: ComponentName get() = ComponentName(packageName, activityName)

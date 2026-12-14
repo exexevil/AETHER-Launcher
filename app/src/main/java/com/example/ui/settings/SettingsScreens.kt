@@ -78,7 +78,7 @@ enum class SettingsSection(
     val showsLivePreview: Boolean = true
 ) {
     HOME_SCREEN("Home Screen", "Grid, icons, spacing, dock, indicators", Icons.Rounded.Home),
-    APP_LIST("App List", "Drawer background, blur, transparency, columns", Icons.Rounded.Apps),
+    APP_LIST("App List", "Layout, vertical spacing, background, blur, columns", Icons.Rounded.Apps),
     GESTURES("Gestures", "10 home gestures, 6 app list gestures", Icons.Rounded.Gesture),
     APP_SEARCH("App Search", "Search bar style, position, results layout", Icons.Rounded.Search),
     THEMES("Themes", "10 modern launcher themes & accent colors", Icons.Rounded.Palette),
@@ -113,6 +113,10 @@ fun resetCategoryToDefault(current: LauncherSettings, section: SettingsSection):
             drawerIconSizeDp = d.drawerIconSizeDp,
             drawerLabelSizeSp = d.drawerLabelSizeSp,
             showDrawerLabels = d.showDrawerLabels,
+            drawerVerticalSpacingDp = d.drawerVerticalSpacingDp,
+            drawerHorizontalSpacingDp = d.drawerHorizontalSpacingDp,
+            drawerItemHeightDp = d.drawerItemHeightDp,
+            drawerItemPaddingDp = d.drawerItemPaddingDp,
             drawerSortMode = d.drawerSortMode,
             drawerShowCategories = d.drawerShowCategories,
             drawerBackgroundAlpha = d.drawerBackgroundAlpha,

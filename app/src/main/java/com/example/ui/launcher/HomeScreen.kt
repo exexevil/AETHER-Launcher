@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -60,9 +61,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -76,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
+import com.example.apps.AppRepository
 import com.example.core.model.BuiltInWallpaper
 import com.example.core.model.GestureAction
 import com.example.core.model.HomeItemType
@@ -93,7 +96,9 @@ import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.widgets.AetherWidgetHostManager
 import com.example.widgets.BuiltInClockWidget
 import com.example.widgets.BuiltInWeatherWidget
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -106,13 +111,15 @@ fun HomeScreen(
     widgetHostManager: AetherWidgetHostManager,
     movingItem: HomePlacement?,
     editingWidget: HomePlacement?,
+    isContextMenuOpen: Boolean = false,
     onStartMovingItem: (HomePlacement?) -> Unit,
     onSelectWidgetToEdit: (HomePlacement?) -> Unit,
     onMoveItemToCell: (HomePlacement, Int, Int, Int, Boolean, Int) -> Unit,
     onResizeWidget: (HomePlacement, Int, Int, Int, Int) -> Unit,
     onRemoveHomeItem: (HomePlacement) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
-    onOpenAppMenu: (InstalledApp, HomePlacement) -> Unit,
+    onOpenAppMenu: (InstalledApp, HomePlacement) -> Unit = { _, _ -> },
+    onOpenAppMenuWithBounds: ((InstalledApp, HomePlacement, Rect?) -> Unit)? = null,
     onOpenSearch: () -> Unit,
     onOpenDrawer: () -> Unit,
     onOpenCustomization: () -> Unit,
@@ -160,10 +167,12 @@ fun HomeScreen(
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 // Multi-touch (Two-Finger Tap / Swipe Up / Swipe Down)
                 .pointerInput(
+                    isContextMenuOpen,
                     settings.homeTwoFingerTapAction,
                     settings.homeTwoFingerSwipeUpAction,
                     settings.homeTwoFingerSwipeDownAction
                 ) {
+                    if (isContextMenuOpen) return@pointerInput
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
                         var twoFingersActive = false
@@ -204,11 +213,13 @@ fun HomeScreen(
                 }
                 // Boundary horizontal edge swipes (Swipe Left / Swipe Right when pager is at boundary)
                 .pointerInput(
+                    isContextMenuOpen,
                     settings.homeSwipeLeftAction,
                     settings.homeSwipeRightAction,
                     pagerState.currentPage,
                     pageCount
                 ) {
+                    if (isContextMenuOpen) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var dxTotal = 0f
@@ -239,10 +250,12 @@ fun HomeScreen(
                 }
                 // Single-finger Tap / Double Tap / Long Press
                 .pointerInput(
+                    isContextMenuOpen,
                     settings.homeSingleTapAction,
                     settings.homeDoubleTapAction,
                     settings.homeLongPressAction
                 ) {
+                    if (isContextMenuOpen) return@pointerInput
                     detectTapGestures(
                         onTap = if (settings.homeSingleTapAction != GestureAction.NONE) {
                             { onGestureAction(settings.homeSingleTapAction) }
@@ -252,7 +265,8 @@ fun HomeScreen(
                     )
                 }
                 // Single-finger Swipe Up / Swipe Down
-                .pointerInput(settings.swipeUpAction, settings.swipeDownAction) {
+                .pointerInput(isContextMenuOpen, settings.swipeUpAction, settings.swipeDownAction) {
+                    if (isContextMenuOpen) return@pointerInput
                     detectVerticalDragGestures(
                         onDragStart = { verticalDragTotal = 0f },
                         onVerticalDrag = { _, dragAmount -> verticalDragTotal += dragAmount },
@@ -382,15 +396,14 @@ fun HomeScreen(
                     },
                     onLaunchApp = onLaunchApp,
                     onOpenAppMenu = onOpenAppMenu,
+                    onOpenAppMenuWithBounds = onOpenAppMenuWithBounds,
                     onStartMovingItem = onStartMovingItem,
                     onSelectWidgetToEdit = onSelectWidgetToEdit,
                     onResizeWidget = onResizeWidget,
                     onRemoveHomeItem = onRemoveHomeItem,
                     onRefreshWeather = onRefreshWeather,
                     onOpenWeatherDialog = onOpenWeatherDialog,
-                    onOpenClockCustomization = onOpenClockCustomization,
-                    onDoubleTapEmpty = dispatchDoubleTap,
-                    onLongPressEmpty = { onGestureAction(settings.homeLongPressAction) }
+                    onOpenClockCustomization = onOpenClockCustomization
                 )
             }
 
@@ -419,6 +432,7 @@ fun HomeScreen(
                     },
                     onLaunchApp = onLaunchApp,
                     onOpenAppMenu = onOpenAppMenu,
+                    onOpenAppMenuWithBounds = onOpenAppMenuWithBounds,
                     onOpenDrawer = onOpenDrawer
                 )
             }
@@ -474,14 +488,17 @@ private fun WallpaperBackdrop(settings: LauncherSettings) {
                 )
             }
             BuiltInWallpaper.CUSTOM_PHOTO -> {
-                val bmp = remember(settings.customWallpaperPath) {
-                    settings.customWallpaperPath?.let { path ->
-                        runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                val bmp by produceState<ImageBitmap?>(initialValue = null, settings.customWallpaperPath) {
+                    val path = settings.customWallpaperPath
+                    value = if (path != null) {
+                        withContext(Dispatchers.IO) { AppRepository.decodeSampledImageBitmap(path, 1600) }
+                    } else {
+                        null
                     }
                 }
                 if (bmp != null) {
                     Image(
-                        bitmap = bmp,
+                        bitmap = bmp!!,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -529,15 +546,14 @@ private fun HomePageGrid(
     onDropToAdjacentPage: (Int) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
     onOpenAppMenu: (InstalledApp, HomePlacement) -> Unit,
+    onOpenAppMenuWithBounds: ((InstalledApp, HomePlacement, Rect?) -> Unit)? = null,
     onStartMovingItem: (HomePlacement?) -> Unit,
     onSelectWidgetToEdit: (HomePlacement?) -> Unit,
     onResizeWidget: (HomePlacement, Int, Int, Int, Int) -> Unit,
     onRemoveHomeItem: (HomePlacement) -> Unit,
     onRefreshWeather: () -> Unit,
     onOpenWeatherDialog: () -> Unit,
-    onOpenClockCustomization: () -> Unit,
-    onDoubleTapEmpty: () -> Unit,
-    onLongPressEmpty: () -> Unit
+    onOpenClockCustomization: () -> Unit
 ) {
     val tokens = LocalAetherTokens.current
     val density = LocalDensity.current
@@ -593,40 +609,32 @@ private fun HomePageGrid(
             val cellWDp = with(density) { cellW.toDp() }
             val cellHDp = with(density) { cellH.toDp() }
 
-            for (y in 0 until rows) {
-                for (x in 0 until cols) {
-                    val leftPx = (x * (cellW + hSpacingPx)).roundToInt()
-                    val topPx = (y * (cellH + vSpacingPx)).roundToInt()
-                    val occupied = pageItems.any { item ->
-                        x >= item.gridX && x < item.gridX + item.spanX &&
-                            y >= item.gridY && y < item.gridY + item.spanY
-                    }
-                    Box(
-                        modifier = Modifier
-                            .offset { IntOffset(leftPx, topPx) }
-                            .size(cellWDp, cellHDp)
-                            .then(
-                                if (movingItem != null && !occupied) {
-                                    Modifier
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(tokens.accent.copy(alpha = 0.14f))
-                                        .border(1.dp, tokens.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                                        .clickable { onTapEmptyCell(x, y) }
-                                } else if (movingItem != null) {
-                                    Modifier.clickable { onTapEmptyCell(x, y) }
-                                } else {
-                                    Modifier.pointerInput(x, y, settings.homeSingleTapAction) {
-                                        detectTapGestures(
-                                            onTap = if (settings.homeSingleTapAction != GestureAction.NONE) {
-                                                { onTapEmptyCell(x, y) }
-                                            } else null,
-                                            onDoubleTap = { onDoubleTapEmpty() },
-                                            onLongPress = { onLongPressEmpty() }
-                                        )
+            if (movingItem != null) {
+                for (y in 0 until rows) {
+                    for (x in 0 until cols) {
+                        val leftPx = (x * (cellW + hSpacingPx)).roundToInt()
+                        val topPx = (y * (cellH + vSpacingPx)).roundToInt()
+                        val occupied = pageItems.any { item ->
+                            x >= item.gridX && x < item.gridX + item.spanX &&
+                                y >= item.gridY && y < item.gridY + item.spanY
+                        }
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(leftPx, topPx) }
+                                .size(cellWDp, cellHDp)
+                                .then(
+                                    if (!occupied) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(tokens.accent.copy(alpha = 0.14f))
+                                            .border(1.dp, tokens.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                                    } else {
+                                        Modifier
                                     }
-                                }
-                            )
-                    )
+                                )
+                                .clickable { onTapEmptyCell(x, y) }
+                        )
+                    }
                 }
             }
 
@@ -704,7 +712,14 @@ private fun HomePageGrid(
                                             onLaunchApp(app)
                                         }
                                     },
-                                    onLongClick = { onOpenAppMenu(app, placement) }
+                                    onLongClick = { onOpenAppMenu(app, placement) },
+                                    onLongClickWithBounds = { rect ->
+                                        if (onOpenAppMenuWithBounds != null) {
+                                            onOpenAppMenuWithBounds(app, placement, rect)
+                                        } else {
+                                            onOpenAppMenu(app, placement)
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -909,6 +924,7 @@ private fun HomeDock(
     onTapDockSlot: (Int) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
     onOpenAppMenu: (InstalledApp, HomePlacement) -> Unit,
+    onOpenAppMenuWithBounds: ((InstalledApp, HomePlacement, Rect?) -> Unit)? = null,
     onOpenDrawer: () -> Unit
 ) {
     val tokens = LocalAetherTokens.current
@@ -974,7 +990,14 @@ private fun HomeDock(
                                     onLaunchApp(app)
                                 }
                             },
-                            onLongClick = { onOpenAppMenu(app, placement) }
+                            onLongClick = { onOpenAppMenu(app, placement) },
+                            onLongClickWithBounds = { rect ->
+                                if (onOpenAppMenuWithBounds != null) {
+                                    onOpenAppMenuWithBounds(app, placement, rect)
+                                } else {
+                                    onOpenAppMenu(app, placement)
+                                }
+                            }
                         )
                     } else if (movingItem != null) {
                         Icon(

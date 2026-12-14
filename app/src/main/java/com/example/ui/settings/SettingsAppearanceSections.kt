@@ -132,6 +132,173 @@ fun LazyListScope.appListSettingsItems(
     onSaveDrawerWallpaperUri: suspend (Uri) -> String?
 ) {
     item {
+        val d = LauncherSettings()
+        val hasCustomSpacing = draft.drawerVerticalSpacingDp != d.drawerVerticalSpacingDp ||
+            draft.drawerHorizontalSpacingDp != d.drawerHorizontalSpacingDp ||
+            draft.drawerItemHeightDp != d.drawerItemHeightDp ||
+            draft.drawerItemPaddingDp != d.drawerItemPaddingDp
+
+        SettingCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Layout & Spacing",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = LocalAetherTokens.current.accent
+                )
+                if (hasCustomSpacing) {
+                    Text(
+                        text = "Reset Spacing",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LocalAetherTokens.current.secondaryAccent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                onEditDraft {
+                                    it.copy(
+                                        drawerVerticalSpacingDp = d.drawerVerticalSpacingDp,
+                                        drawerHorizontalSpacingDp = d.drawerHorizontalSpacingDp,
+                                        drawerItemHeightDp = d.drawerItemHeightDp,
+                                        drawerItemPaddingDp = d.drawerItemPaddingDp
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("reset_app_list_spacing_button")
+                    )
+                }
+            }
+            Text(
+                text = "Fine-tune vertical distance, grid density, item height, and padding without clipping labels.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            SliderSetting(
+                label = "Vertical Spacing",
+                value = draft.drawerVerticalSpacingDp.toFloat(),
+                range = 2f..36f,
+                testTag = "slider_drawer_vertical_spacing",
+                valueBadge = "${draft.drawerVerticalSpacingDp} dp",
+                onReset = if (draft.drawerVerticalSpacingDp != d.drawerVerticalSpacingDp) {
+                    { onEditDraft { it.copy(drawerVerticalSpacingDp = d.drawerVerticalSpacingDp) } }
+                } else null
+            ) { v ->
+                onEditDraft { it.copy(drawerVerticalSpacingDp = v.roundToInt().coerceIn(2, 36)) }
+            }
+
+            SliderSetting(
+                label = "Horizontal Spacing",
+                value = draft.drawerHorizontalSpacingDp.toFloat(),
+                range = 2f..24f,
+                testTag = "slider_drawer_horizontal_spacing",
+                valueBadge = "${draft.drawerHorizontalSpacingDp} dp",
+                onReset = if (draft.drawerHorizontalSpacingDp != d.drawerHorizontalSpacingDp) {
+                    { onEditDraft { it.copy(drawerHorizontalSpacingDp = d.drawerHorizontalSpacingDp) } }
+                } else null
+            ) { v ->
+                onEditDraft { it.copy(drawerHorizontalSpacingDp = v.roundToInt().coerceIn(2, 24)) }
+            }
+
+            SliderSetting(
+                label = "Grid Columns",
+                value = draft.drawerColumns.toFloat(),
+                range = 3f..6f,
+                steps = 2,
+                testTag = "slider_drawer_columns",
+                valueBadge = "${draft.drawerColumns} cols"
+            ) { v ->
+                onEditDraft { it.copy(drawerColumns = v.roundToInt().coerceIn(3, 6)) }
+            }
+
+            SliderSetting(
+                label = "App Icon Size",
+                value = draft.drawerIconSizeDp.toFloat(),
+                range = 36f..76f,
+                testTag = "slider_drawer_icon_size",
+                valueBadge = "${draft.drawerIconSizeDp} dp"
+            ) { v ->
+                onEditDraft { it.copy(drawerIconSizeDp = v.roundToInt().coerceIn(36, 76)) }
+            }
+
+            SliderSetting(
+                label = "App Name Font Size",
+                value = draft.drawerLabelSizeSp.toFloat(),
+                range = 10f..18f,
+                steps = 7,
+                testTag = "slider_drawer_label_size",
+                valueBadge = "${draft.drawerLabelSizeSp} sp"
+            ) { v ->
+                onEditDraft { it.copy(drawerLabelSizeSp = v.roundToInt().coerceIn(10, 18)) }
+            }
+
+            SliderSetting(
+                label = "App Item Height",
+                value = if (draft.drawerItemHeightDp <= 0) 68f else draft.drawerItemHeightDp.toFloat(),
+                range = 68f..140f,
+                testTag = "slider_drawer_item_height",
+                valueBadge = if (draft.drawerItemHeightDp <= 0) "Auto" else "${draft.drawerItemHeightDp} dp",
+                onReset = if (draft.drawerItemHeightDp != 0) {
+                    { onEditDraft { it.copy(drawerItemHeightDp = 0) } }
+                } else null
+            ) { v ->
+                val rounded = v.roundToInt()
+                onEditDraft {
+                    it.copy(drawerItemHeightDp = if (rounded <= 71) 0 else rounded.coerceIn(72, 140))
+                }
+            }
+
+            SliderSetting(
+                label = "App Item Padding",
+                value = draft.drawerItemPaddingDp.toFloat(),
+                range = 0f..16f,
+                testTag = "slider_drawer_item_padding",
+                valueBadge = "${draft.drawerItemPaddingDp} dp",
+                onReset = if (draft.drawerItemPaddingDp != d.drawerItemPaddingDp) {
+                    { onEditDraft { it.copy(drawerItemPaddingDp = d.drawerItemPaddingDp) } }
+                } else null
+            ) { v ->
+                onEditDraft { it.copy(drawerItemPaddingDp = v.roundToInt().coerceIn(0, 16)) }
+            }
+
+            SliderSetting(
+                label = "Search Results Spacing",
+                value = draft.searchResultSpacingDp.toFloat(),
+                range = 4f..24f,
+                testTag = "slider_drawer_search_spacing",
+                valueBadge = "${draft.searchResultSpacingDp} dp"
+            ) { v ->
+                onEditDraft { it.copy(searchResultSpacingDp = v.roundToInt().coerceIn(4, 24)) }
+            }
+
+            SwitchSetting("Show App Labels", "Display labels beneath drawer icons", draft.showDrawerLabels) { v ->
+                onEditDraft { it.copy(showDrawerLabels = v) }
+            }
+            SwitchSetting("Category Filters", "Show category filter chips above grid", draft.drawerShowCategories) { v ->
+                onEditDraft { it.copy(drawerShowCategories = v) }
+            }
+            SwitchSetting("Follow System Theme", "Light frosted glass when light theme is active", draft.drawerUseSystemTheme) { v ->
+                onEditDraft { it.copy(drawerUseSystemTheme = v) }
+            }
+            Text("Default Sorting", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(DrawerSortMode.entries) { mode ->
+                    FilterChip(
+                        selected = draft.drawerSortMode == mode,
+                        onClick = { onEditDraft { it.copy(drawerSortMode = mode) } },
+                        label = { Text(mode.label) }
+                    )
+                }
+            }
+        }
+    }
+
+    item {
         val scope = rememberCoroutineScope()
         val drawerPhotoPicker = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickVisualMedia()
@@ -231,40 +398,6 @@ fun LazyListScope.appListSettingsItems(
             }
             SwitchSetting("Subtle Animated Backdrop", "Gentle ambient color shift inside App List", draft.drawerAnimatedBackdrop) { v ->
                 onEditDraft { it.copy(drawerAnimatedBackdrop = v) }
-            }
-        }
-    }
-
-    item {
-        SettingCard {
-            Text("Grid, Sorting & Icons", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = LocalAetherTokens.current.accent)
-            SliderSetting("Drawer Columns: ${draft.drawerColumns}", draft.drawerColumns.toFloat(), 3f..6f, 2) { v ->
-                onEditDraft { it.copy(drawerColumns = v.toInt()) }
-            }
-            SliderSetting("Icon Size: ${draft.drawerIconSizeDp}dp", draft.drawerIconSizeDp.toFloat(), 40f..72f) { v ->
-                onEditDraft { it.copy(drawerIconSizeDp = v.toInt()) }
-            }
-            SliderSetting("Label Size: ${draft.drawerLabelSizeSp}sp", draft.drawerLabelSizeSp.toFloat(), 10f..16f, 5) { v ->
-                onEditDraft { it.copy(drawerLabelSizeSp = v.toInt()) }
-            }
-            SwitchSetting("Show App Labels", "Display labels beneath drawer icons", draft.showDrawerLabels) { v ->
-                onEditDraft { it.copy(showDrawerLabels = v) }
-            }
-            SwitchSetting("Category Filters", "Show category filter chips above grid", draft.drawerShowCategories) { v ->
-                onEditDraft { it.copy(drawerShowCategories = v) }
-            }
-            SwitchSetting("Follow System Theme", "Light frosted glass when light theme is active", draft.drawerUseSystemTheme) { v ->
-                onEditDraft { it.copy(drawerUseSystemTheme = v) }
-            }
-            Text("Default Sorting", fontWeight = FontWeight.Medium, fontSize = 14.sp)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(DrawerSortMode.entries) { mode ->
-                    FilterChip(
-                        selected = draft.drawerSortMode == mode,
-                        onClick = { onEditDraft { it.copy(drawerSortMode = mode) } },
-                        label = { Text(mode.label) }
-                    )
-                }
             }
         }
     }
