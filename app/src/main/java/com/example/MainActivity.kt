@@ -390,6 +390,9 @@ private fun AetherLauncherRoot(
                     activeOverlay = ActiveOverlay.NONE
                     viewModel.updateSettings { it.copy(onboardingCompleted = false) }
                 },
+                onExportBackup = viewModel::exportSettingsBackup,
+                onReadBackup = viewModel::readSettingsBackup,
+                onApplyRestoredSettings = viewModel::applyRestoredSettings,
                 onClose = { activeOverlay = ActiveOverlay.NONE }
             )
         }

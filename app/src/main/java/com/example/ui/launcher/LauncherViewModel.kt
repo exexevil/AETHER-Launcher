@@ -17,6 +17,8 @@ import com.example.core.model.InstalledApp
 import com.example.core.model.LauncherSettings
 import com.example.core.model.WeatherState
 import com.example.core.util.SystemLauncherUtils
+import com.example.data.backup.ParsedBackupFile
+import com.example.data.backup.SettingsBackupManager
 import com.example.data.local.AetherDatabase
 import com.example.data.local.HomeItemEntity
 import com.example.data.local.PreferencesRepository
@@ -62,6 +64,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val weatherRepository = WeatherRepository(application, preferencesRepository)
     val widgetHostManager = AetherWidgetHostManager(application)
     val securityManager = SecurityManager(application)
+    val settingsBackupManager = SettingsBackupManager(application)
 
     private val _effects = MutableSharedFlow<LauncherEffect>(extraBufferCapacity = 16)
     val effects = _effects.asSharedFlow()
@@ -209,6 +212,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun replaceSettings(next: LauncherSettings) {
         viewModelScope.launch {
             preferencesRepository.updateSettings { next }
+        }
+    }
+
+    suspend fun exportSettingsBackup(uri: Uri): Result<String> {
+        return settingsBackupManager.exportSettingsToUri(uri, settings.value)
+    }
+
+    suspend fun readSettingsBackup(uri: Uri): Result<ParsedBackupFile> {
+        return settingsBackupManager.readBackupFromUri(uri)
+    }
+
+    suspend fun applyRestoredSettings(restored: LauncherSettings): Result<LauncherSettings> {
+        return runCatching {
+            preferencesRepository.restoreSettings(restored)
         }
     }
 

@@ -1,7 +1,10 @@
 package com.example.ui.settings
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsApplications
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WbSunny
@@ -54,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,8 +73,11 @@ import com.example.core.model.InstalledApp
 import com.example.core.model.LauncherSettings
 import com.example.core.model.WeatherState
 import com.example.core.util.SystemLauncherUtils
+import com.example.data.backup.ParsedBackupFile
+import com.example.data.backup.SettingsBackupManager
 import com.example.ui.theme.LocalAetherTokens
 import com.example.ui.theme.SpaceGroteskFontFamily
+import kotlinx.coroutines.launch
 
 enum class SettingsSection(
     val title: String,
@@ -87,6 +95,7 @@ enum class SettingsSection(
     WEATHER("Weather", "Netrokona, Bangladesh (°C) & forecast options", Icons.Rounded.WbSunny),
     GLASS_EFFECTS("Glass Effects", "Blur intensity, tint, borders, shadows", Icons.Rounded.BlurOn),
     PERFORMANCE("Performance", "Animations, reduced motion, cache, sync", Icons.Rounded.Speed),
+    BACKUP_RESTORE("Backup & Restore", "Export or restore launcher settings JSON", Icons.Rounded.SettingsBackupRestore, false),
     ADVANCED("Advanced Settings", "Hidden vault, permissions, licenses, reset", Icons.Rounded.SettingsApplications, false)
 }
 
@@ -246,6 +255,7 @@ fun resetCategoryToDefault(current: LauncherSettings, section: SettingsSection):
             glassLowPowerFallback = d.glassLowPowerFallback,
             backgroundWeatherRefresh = d.backgroundWeatherRefresh
         )
+        SettingsSection.BACKUP_RESTORE -> current
         SettingsSection.ADVANCED -> LauncherSettings(onboardingCompleted = current.onboardingCompleted)
     }
 }
@@ -268,6 +278,15 @@ fun SettingsScreen(
     onRequestAccessibilityExplanation: () -> Unit,
     onClearCache: () -> Unit,
     onRelaunchOnboarding: () -> Unit,
+    onExportBackup: suspend (Uri) -> Result<String> = {
+        Result.failure(UnsupportedOperationException("Backup export is unavailable."))
+    },
+    onReadBackup: suspend (Uri) -> Result<ParsedBackupFile> = {
+        Result.failure(UnsupportedOperationException("Backup restore is unavailable."))
+    },
+    onApplyRestoredSettings: suspend (LauncherSettings) -> Result<LauncherSettings> = {
+        Result.success(it)
+    },
     onClose: () -> Unit
 ) {
     var activeSection by remember(initialSection) { mutableStateOf(initialSection) }
@@ -275,15 +294,61 @@ fun SettingsScreen(
     var showLicenses by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
     var showResetAllConfirm by remember { mutableStateOf(false) }
+    var isBackupBusy by remember { mutableStateOf(false) }
+    var backupStatus by remember { mutableStateOf<BackupStatusFeedback?>(null) }
+    var pendingRestoreBackup by remember { mutableStateOf<ParsedBackupFile?>(null) }
 
     LaunchedEffect(activeSection) {
         // Reset any uncommitted draft edits when switching categories cleanly
         draftSettings = settings
+        if (activeSection != SettingsSection.BACKUP_RESTORE) {
+            backupStatus = null
+            pendingRestoreBackup = null
+        }
     }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val tokens = LocalAetherTokens.current
     val hasUnsavedChanges = draftSettings != settings
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBackupBusy = true
+            val result = onExportBackup(uri)
+            isBackupBusy = false
+            result.onSuccess { fileName ->
+                val message = "Backup saved successfully as $fileName."
+                backupStatus = BackupStatusFeedback(isSuccess = true, message = message)
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }.onFailure { error ->
+                val message = error.message ?: "Failed to export settings backup."
+                backupStatus = BackupStatusFeedback(isSuccess = false, message = message)
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBackupBusy = true
+            val result = onReadBackup(uri)
+            isBackupBusy = false
+            result.onSuccess { parsed ->
+                pendingRestoreBackup = parsed
+            }.onFailure { error ->
+                val message = error.message ?: "Could not read the selected backup file."
+                backupStatus = BackupStatusFeedback(isSuccess = false, message = message)
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     BackHandler {
         if (activeSection != null) {
@@ -509,6 +574,19 @@ fun SettingsScreen(
                                 onEditDraft = editDraft,
                                 onClearCache = onClearCache
                             )
+                            SettingsSection.BACKUP_RESTORE -> backupRestoreSettingsItems(
+                                isBusy = isBackupBusy,
+                                statusFeedback = backupStatus,
+                                onExportBackupClick = {
+                                    val suggested = SettingsBackupManager(context).suggestedBackupFileName()
+                                    exportBackupLauncher.launch(suggested)
+                                },
+                                onRestoreBackupClick = {
+                                    restoreBackupLauncher.launch(
+                                        arrayOf("application/json", "text/plain", "*/*")
+                                    )
+                                }
+                            )
                             SettingsSection.ADVANCED -> advancedSettingsItems(
                                 onOpenHiddenApps = onOpenHiddenApps,
                                 onRequestDefaultLauncher = onRequestDefaultLauncher,
@@ -522,6 +600,39 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    pendingRestoreBackup?.let { pending ->
+        RestoreBackupConfirmationDialog(
+            pendingBackup = pending,
+            onConfirmRestore = {
+                val restoredSettings = pending.envelope.settings
+                if (restoredSettings == null) {
+                    pendingRestoreBackup = null
+                    val message = "Selected backup file does not contain valid settings."
+                    backupStatus = BackupStatusFeedback(isSuccess = false, message = message)
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                } else {
+                    scope.launch {
+                        isBackupBusy = true
+                        val applyResult = onApplyRestoredSettings(restoredSettings)
+                        isBackupBusy = false
+                        pendingRestoreBackup = null
+                        applyResult.onSuccess { applied ->
+                            draftSettings = applied
+                            val message = "Settings restored successfully from ${pending.displayName}."
+                            backupStatus = BackupStatusFeedback(isSuccess = true, message = message)
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        }.onFailure { error ->
+                            val message = error.message ?: "Failed to restore settings from backup."
+                            backupStatus = BackupStatusFeedback(isSuccess = false, message = message)
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            },
+            onDismiss = { pendingRestoreBackup = null }
+        )
     }
 
     if (showAppPicker) {

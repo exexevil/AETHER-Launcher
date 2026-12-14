@@ -260,6 +260,26 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun restoreSettings(restored: LauncherSettings): LauncherSettings {
+        var applied = restored
+        context.aetherDataStore.edit { prefs ->
+            val current = decodeSettings(prefs)
+            val normalized = restored.copy(
+                onboardingCompleted = current.onboardingCompleted || restored.onboardingCompleted,
+                weatherAutoLocation = false,
+                weatherCityName = NetrokonaLocation.CITY_NAME,
+                weatherLatitude = NetrokonaLocation.LATITUDE,
+                weatherLongitude = NetrokonaLocation.LONGITUDE,
+                weatherUseFahrenheit = false,
+                doubleTapToSleep = restored.homeDoubleTapAction == GestureAction.LOCK_SCREEN ||
+                    restored.doubleTapToSleep
+            )
+            encodeSettings(prefs, normalized)
+            applied = decodeSettings(prefs)
+        }
+        return applied
+    }
+
     private fun decodeSettings(prefs: Preferences): LauncherSettings {
         val legacyDoubleTapSleep = prefs[Keys.DOUBLE_TAP_SLEEP] ?: true
         val homeDoubleTap = enumOrDefault(

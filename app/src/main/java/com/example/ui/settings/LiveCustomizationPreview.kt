@@ -126,6 +126,7 @@ fun LiveCustomizationPreview(
                         SettingsSection.GLASS_EFFECTS -> GlassPreviewContent(draftSettings)
                         SettingsSection.GESTURES -> GestureInteractivePreviewContent(draftSettings)
                         SettingsSection.PERFORMANCE -> PerformancePreviewContent(draftSettings)
+                        SettingsSection.BACKUP_RESTORE,
                         SettingsSection.ADVANCED -> Unit
                     }
 

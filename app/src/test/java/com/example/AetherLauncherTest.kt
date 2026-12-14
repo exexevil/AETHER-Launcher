@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,12 +10,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -43,6 +47,9 @@ import com.example.core.model.SearchIconStyle
 import com.example.core.model.WeatherState
 import com.example.core.model.WidgetDatePosition
 import com.example.core.model.WidgetThemeStyle
+import com.example.data.backup.ParsedBackupFile
+import com.example.data.backup.SettingsBackupEnvelope
+import com.example.data.backup.SettingsBackupManager
 import com.example.data.local.AetherDatabase
 import com.example.data.local.AppCustomizationEntity
 import com.example.data.local.HomeItemEntity
@@ -52,6 +59,7 @@ import com.example.ui.apps.AppContextMenuDialog
 import com.example.ui.apps.AppDrawerSheet
 import com.example.ui.apps.computeFloatingMenuOffset
 import com.example.ui.apps.resolveAppListContrastPalette
+import com.example.ui.settings.RestoreBackupConfirmationDialog
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsSection
 import com.example.ui.settings.resetCategoryToDefault
@@ -59,6 +67,7 @@ import com.example.ui.theme.AetherLauncherTheme
 import com.example.ui.theme.computeContrastTextColor
 import com.example.ui.theme.themeSpecFor
 import com.example.weather.WeatherRepository
+import java.io.File
 import com.example.widgets.BuiltInClockWidget
 import com.example.widgets.BuiltInWeatherWidget
 import kotlinx.coroutines.flow.first
@@ -701,5 +710,146 @@ class AetherLauncherTest {
         // Tapping outside scrim dismisses
         composeRule.onNodeWithTag("context_menu_scrim").performClick()
         assertTrue(dismissCalls >= 1)
+    }
+
+    @Test
+    fun `settings backup manager exports structured json and restores all fields accurately`() = runTest {
+        val backupManager = SettingsBackupManager(context)
+        val repo = PreferencesRepository(context)
+
+        val suggestedName = backupManager.suggestedBackupFileName()
+        assertTrue(suggestedName.startsWith("aether-launcher-settings-"))
+        assertTrue(suggestedName.endsWith(".json"))
+
+        val customized = LauncherSettings(
+            onboardingCompleted = true,
+            selectedTheme = AetherThemeId.CYBERPUNK,
+            iconShape = IconShapeOption.TEARDROP,
+            glassBlurDp = 24f,
+            gridColumns = 5,
+            gridRows = 6,
+            drawerColumns = 5,
+            drawerVerticalSpacingDp = 26,
+            drawerHorizontalSpacingDp = 14,
+            drawerItemHeightDp = 96,
+            drawerItemPaddingDp = 8,
+            drawerBgStyle = AppListBackgroundStyle.GRADIENT,
+            searchBarPosition = SearchBarPosition.BOTTOM,
+            searchPlaceholderText = "Find quick apps",
+            widgetThemeStyle = WidgetThemeStyle.FROSTED_GLASS_WEATHER,
+            clock24Hour = true,
+            homeDoubleTapAction = GestureAction.OPEN_SEARCH,
+            drawerSwipeDownAction = GestureAction.CLOSE_APP_DRAWER,
+            reducedMotion = true
+        )
+
+        val backupFile = File(context.cacheDir, "test-settings-backup.json")
+        try {
+            val uri = Uri.fromFile(backupFile)
+            val exportResult = backupManager.exportSettingsToUri(uri, customized)
+            assertTrue(exportResult.isSuccess)
+            val rawJson = backupFile.readText()
+            assertTrue(rawJson.contains(SettingsBackupEnvelope.BACKUP_FORMAT))
+            assertTrue(rawJson.contains("CYBERPUNK"))
+
+            val readResult = backupManager.readBackupFromUri(uri)
+            assertTrue(readResult.isSuccess)
+            val parsed = readResult.getOrThrow()
+            assertEquals(customized, parsed.envelope.settings)
+
+            val applied = repo.restoreSettings(parsed.envelope.settings!!)
+            val persisted = repo.settingsFlow.first()
+            assertEquals(AetherThemeId.CYBERPUNK, persisted.selectedTheme)
+            assertEquals(26, persisted.drawerVerticalSpacingDp)
+            assertEquals(96, persisted.drawerItemHeightDp)
+            assertEquals("Find quick apps", persisted.searchPlaceholderText)
+            assertEquals(GestureAction.OPEN_SEARCH, persisted.homeDoubleTapAction)
+            assertEquals(NetrokonaLocation.CITY_NAME, applied.weatherCityName)
+            assertFalse(applied.weatherUseFahrenheit)
+        } finally {
+            backupFile.delete()
+        }
+    }
+
+    @Test
+    fun `settings backup manager rejects malformed and unrelated json files`() {
+        val backupManager = SettingsBackupManager(context)
+        assertTrue(backupManager.decodeBackupJson("").isFailure)
+        assertTrue(backupManager.decodeBackupJson("{not valid json").isFailure)
+        assertTrue(backupManager.decodeBackupJson("{\"hello\":\"world\"}").isFailure)
+        assertTrue(
+            backupManager.decodeBackupJson(
+                "{\"format\":\"other_app\",\"schemaVersion\":1,\"settings\":{}}"
+            ).isFailure
+        )
+    }
+
+    @Test
+    fun `backup and restore settings section renders export and restore actions`() {
+        composeRule.setContent {
+            AetherLauncherTheme(settings = LauncherSettings()) {
+                SettingsScreen(
+                    settings = LauncherSettings(),
+                    allApps = emptyList(),
+                    weatherState = WeatherState(),
+                    initialSection = null,
+                    cacheSizeKb = 32,
+                    onReplaceSettings = {},
+                    onSaveDrawerWallpaperUri = { null },
+                    onOpenHiddenApps = {},
+                    onOpenWallpaperCustomizer = {},
+                    onOpenWidgetsCustomizer = {},
+                    onRefreshWeather = {},
+                    onRequestDefaultLauncher = {},
+                    onRequestAccessibilityExplanation = {},
+                    onClearCache = {},
+                    onRelaunchOnboarding = {},
+                    onClose = {}
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("settings_section_backup_restore"))
+        composeRule.onNodeWithTag("settings_section_backup_restore")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Backup & Restore").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_backup_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `restore backup confirmation dialog explains replacement and confirms restore`() {
+        var confirmed = false
+        var dismissed = false
+        val backupEnvelope = SettingsBackupEnvelope(
+            format = SettingsBackupEnvelope.BACKUP_FORMAT,
+            schemaVersion = 1,
+            exportedAtIso = "2026-12-14T10:00:00Z",
+            exportedAtEpochMs = 1797242400000L,
+            settings = LauncherSettings(selectedTheme = AetherThemeId.AURORA_NEON)
+        )
+        val pending = ParsedBackupFile(
+            displayName = "aether-launcher-settings-2026-12-14.json",
+            envelope = backupEnvelope
+        )
+
+        composeRule.setContent {
+            AetherLauncherTheme(settings = LauncherSettings()) {
+                RestoreBackupConfirmationDialog(
+                    pendingBackup = pending,
+                    onConfirmRestore = { confirmed = true },
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Restore Settings Backup?").assertIsDisplayed()
+        composeRule.onNodeWithText("File: aether-launcher-settings-2026-12-14.json").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_restore_backup_button").performClick()
+        assertTrue(confirmed)
+        assertFalse(dismissed)
     }
 }
